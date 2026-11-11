@@ -135,6 +135,11 @@ assert.doesNotMatch(context.renderStatuteSupplements(section, null, null), /Hous
 const preambleFootnote = { id: "preamble-footnote", number: "1", text: "Section context." };
 const preambleHtml = context.renderHouseEditorialFootnotes({ id: "usc-1", section: "1", preambleFootnoteReferences: [preambleFootnote], houseEditorialFootnotes: [preambleFootnote] }, null, "8 U.S.C. 1");
 assert.match(preambleHtml, /data-show-citation="8 U.S.C. 1"/, "Section-level footnotes must use section navigation without an invented subsection");
+const uncollectedOrigin = context.renderHouseEditorialFootnotes({ id: "s", section: "1", houseEditorialFootnotes: [{ id: "note-only", number: "1", text: "Editorial explanation." }] }, null, "8 U.S.C. 1");
+assert.match(uncollectedOrigin, /data-house-footnote-return=/, "A footnote with a lazy or non-body origin still needs a visible Return control for the clicked marker");
+const continuationMarker = { id: "continuation", number: "2", offset: 7, text: "Continuation explanation." };
+const continuationHtml = context.renderHouseEditorialFootnotes({ id: "s", section: "1", body: [{ label: "a", continuationFootnoteReferences: [continuationMarker] }], houseEditorialFootnotes: [continuationMarker] }, null, "8 U.S.C. 1");
+assert.match(continuationHtml, /data-house-footnote-origin=/, "Continuation-text origins remain available for onward-note returns");
 // Exercise the real click branches with a reader that moves independently of
 // the marker's destination. Return must restore the pre-jump position, rather
 // than put the superscript at the configured citation reading line.
@@ -147,14 +152,14 @@ const onward = { id: "onward-note", tagName: "DETAILS", jumpTop: 21000, dataset:
 const entry = { id: "footnote", tagName: "LI", jumpTop: 20000, dataset: {}, matches: () => true, focus() {} };
 const returnLink = { dataset: {}, href: "#marker", setAttribute(name, value) { this[name] = value; }, getAttribute(name) { return this[name]; } };
 const nodes = new Map([[ref.id, ref], [entry.id, entry], [onward.id, onward]]);
-const navigation = vm.createContext({
+const navigation = vm.createContext({ state: {}, profile: { preferences: { includeSameSectionJumpsInHistory: false } },
   window: reader, document: { getElementById: id => nodes.get(id) }, els: { detail: {} },
-  houseFootnoteReturnPositions: new WeakMap(),
-  materializeStatuteNotes() {},
+  houseFootnoteReturnPositions: new WeakMap(), inlineFootnoteSources: new WeakMap(), closeLegalReferencePopover() {},
+  captureReaderPositionAnchor: () => null, materializeStatuteNotes() {},
   $$: () => [returnLink], legalReaderScrollRequest: () => ({ root: reader }),
   cancelLegalReaderScroll() {}, scrollStatuteAnchorToReadingLine: target => reader.scrollTo({ top: target.jumpTop })
 });
-vm.runInContext(source(template, "revealStatuteNoteTarget"), navigation);
+for (const name of ["normalizeReaderDisplayPreferences", "footnoteLayoutKey", "revealStatuteNoteTarget"]) vm.runInContext(source(template, name), navigation);
 const click = vm.runInContext(`(function(event) { ${template.slice(clickStart, clickEnd)} })`, navigation);
 const event = matches => ({ preventDefault() {}, target: { closest: selector => matches[selector] || null } });
 const markerClick = { ...ref, dataset: { houseFootnoteJump: "footnote" }, getAttribute: () => "#footnote", closest: () => null };
@@ -166,6 +171,14 @@ click(event({ "[data-house-footnote-jump]": { dataset: { houseFootnoteJump: "foo
 assert.equal(reader.scrollY, 21000, "An onward note remains reachable");
 click(event({ "[data-house-footnote-return]": returnLink }));
 assert.deepEqual([reader.scrollY, reader.scrollX], [840, 11], "Returning through an onward note must restore the original reading position");
+const popupMarker = { ...markerClick, id: "popup-marker" };
+nodes.set(popupMarker.id, popupMarker);
+navigation.state.legalReferenceContext = { family: "footnote", trigger: popupMarker };
+reader.scrollY = 1234;
+click(event({ "[data-house-footnote-jump]": { dataset: {houseFootnoteJump:"footnote"}, getAttribute:()=>"#onward-note", closest: selector => selector === ".footnote-reference-preview" ? {} : null } }));
+assert.equal(returnLink.dataset.houseFootnoteReturn, "popup-marker", "An onward link in a preview retains the hovered marker, not the note's first marker");
+click(event({ "[data-house-footnote-return]": returnLink }));
+assert.equal(reader.scrollY, 1234, "A source-note jump from a preview returns to its actual source viewport");
 const supplementsControl = { open: true }, nested = [{ open: true }, { open: true }];
 navigation.$$ = () => nested;
 click(event({ "[data-statute-notes-expand]": { dataset: { statuteNotesExpand: "false" }, closest: () => supplementsControl } }));

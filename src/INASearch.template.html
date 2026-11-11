@@ -209,11 +209,8 @@
         if (cached?.corpus && cached.corpus.cfr?.structureRevision === globalThis.INASearchCfrHierarchy.revision) {
           window.INA_SEARCH_CORPUS_LOAD_SOURCE = cached.slot === "previous" ? "indexeddb-previous" : "indexeddb";
           window.INA_SEARCH_ACTIVE_CORPUS_RECORD = cached.record;
-          const parameters = new URLSearchParams(window.location?.search || "");
           const profile = snapshot.profile?.vault?.profile || window.INA_SEARCH_PROFILE;
-          const notes = parameters.get("view") === "notes" || /^#\/?notes(?:\b|\/)/i.test(window.location?.hash || "");
-          const raw = parameters.has("q") ? parameters.get("q") : notes ? "in:notes" : profile?.preferences?.defaultStartupQuery || "";
-          const query = globalThis.INA_SEARCH_COMMAND?.migrateQuery(String(raw || "").slice(0, 500), parameters.has("q") ? Number(parameters.get("qv")) || 1 : profile?.queryVersion || 2) || "";
+          const query = globalThis.INASearchStartup.decodeLocation(window.location, profile?.preferences?.defaultStartupQuery || "", profile?.queryVersion || 2).query;
           if (cached.record.recordSchemaVersion === 3) await globalThis.INASearchStartup.openCachedCorpus(cached, query);
           else { window.INA_SEARCH_CORPUS_FULLY_LOADED = true; window.INA_SEARCH_CORPUS_COMPLETE = Promise.resolve(cached.corpus); }
           markINASearchPerformance("corpus-ready", { source: window.INA_SEARCH_CORPUS_LOAD_SOURCE });
@@ -1023,6 +1020,18 @@
     .occurrence-row[data-artifact-unassociated] { grid-template-columns: clamp(76px, 15%, 106px) 62px minmax(0, 1fr); }
     .occurrence-row-open { border: 0; border-radius: 4px; padding: 1px 2px; color: inherit; background: transparent; cursor: pointer; text-align: left; }
     .occurrence-row-open:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .occurrence-row-list:has(> .occurrence-group-row) { grid-template-columns: fit-content(190px) fit-content(110px) minmax(0, 1fr); column-gap: 8px; }
+    .occurrence-group-row { grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; }
+    .occurrence-common-cell { min-width: 0; display: grid; gap: 3px; }
+    .occurrence-common-cell small { color: var(--muted); font-size: 9px; }
+    .occurrence-common-cell button { border: 0; padding: 0; color: var(--blue); background: transparent; font: 850 11px var(--mono); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+    .occurrence-common-cell button:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+    @media (max-width: 650px) {
+      .occurrence-row-list:has(> .occurrence-group-row) { grid-template-columns: minmax(0, 1fr); }
+      .occurrence-group-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+      .occurrence-group-row .occurrence-row-text { grid-column: 1; }
+      .occurrence-common-continuation { display: none; }
+    }
     .occurrence-row-citation { min-width: 0; overflow-wrap: anywhere; color: var(--blue); font-family: var(--mono); font-size: 11px; font-weight: 900; }
     .occurrence-row-copy-controls { display: flex; align-items: center; justify-content: center; gap: 3px; }
     .occurrence-row-copy { position: relative; display: inline-flex; width: 28px; height: 22px; align-items: center; justify-content: center; gap: 2px; border: 1px solid var(--line); border-radius: 5px; padding: 0; color: var(--blue); background: var(--canvas); cursor: pointer; font: 800 10px/1 var(--sans); }
@@ -1256,6 +1265,17 @@
       box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--blue) 50%, transparent), 0 0 0 3px color-mix(in srgb, var(--blue) 5%, transparent);
       cursor: pointer;
     }
+    .reference-destination-hover, .inline-source-footnote, .cfr-footnote, .house-editorial-footnotes li { position: relative; isolation: isolate; }
+    .reference-destination-hover:not(.cfr-subtree)::after,
+    .inline-source-footnote:hover::after, .cfr-footnote:hover::after, .house-editorial-footnotes li:hover::after {
+      content: ""; position: absolute; inset: 0; border: 2px solid var(--blue);
+      border-radius: 6px; background: var(--blue-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 10%, transparent);
+      opacity: .5; pointer-events: none; z-index: -1;
+    }
+    .cfr-subtree.reference-destination-hover::before { border: 2px solid var(--blue); background: var(--blue-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 10%, transparent); opacity: .5; }
+    .inline-source-footnote { display: block; position: relative; margin: 8px 0 12px; padding: 8px 7px; color: var(--muted); font-size: .88em; line-height: 1.5; }
+    .inline-source-footnote[hidden] { display: none; }
+    [data-footnote-marker].footnote-reference-hover { border-radius: 3px; background: var(--blue-soft); outline: 2px solid color-mix(in srgb, var(--blue) 50%, transparent); }
     .statutory-node.search-target { background: var(--amber-soft); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 35%, transparent); }
     .statute-search-match { border-radius: 3px; padding: 1px 2px; color: var(--search-hit-ink); background: var(--search-hit); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 30%, transparent); }
     .statutory-line { display: block; line-height: 1.55; }
@@ -1326,6 +1346,7 @@
     .cfr-subtree.target::before,
     .cfr-subtree.citation-hover-target::before { border: 2px solid var(--blue); background: var(--blue-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 10%, transparent); }
     .cfr-subtree.citation-hover-target::before { opacity: .5; }
+    .cfr-subtree.reference-destination-hover::before { opacity: .5; }
     .cfr-subtree > .cfr-block { background: transparent; }
     .cfr-block.search-target { background: var(--amber-soft); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 35%, transparent); }
     .cfr-table .search-target { background: var(--amber-soft); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--warning) 42%, transparent); }
@@ -1578,8 +1599,9 @@
     .citation-banner-slot { position: relative; }
     .citation-banner-slot.status-slot { margin: calc(0px - clamp(17px, 3vw, 27px)) calc(0px - clamp(17px, 3vw, 27px)) 18px; }
     .citation-banner-slot.status-slot.has-section-notes { margin-bottom: 0; }
-    .citation-banner-managed { position: relative; top: auto; margin: 0; will-change: transform; }
-    @media print { .citation-banner-managed { transform: none !important; clip-path: none !important; } .citation-banner-slot { height: auto !important; } .citation-note-view { height: auto !important; mask-image: none !important; } .citation-note-text { transform: none !important; } .citation-note-help-panel { display: none !important; } }
+    .citation-banner-track { position: absolute; inset: 0 0 auto; pointer-events: none; }
+    .citation-banner-managed { position: sticky; margin: 0; pointer-events: auto; }
+    @media print { .citation-banner-managed { position: relative !important; top: auto !important; clip-path: none !important; } .citation-banner-track { position: static; height: auto !important; } .citation-banner-slot { height: auto !important; } .citation-note-view { height: auto !important; mask-image: none !important; } .citation-note-text { transform: none !important; } .citation-note-help-panel { display: none !important; } }
     .user-highlight { --highlight-bg:#ffe66d; border-radius: 2px; padding: 0 1px; color: inherit; background: color-mix(in srgb,var(--highlight-bg) 58%,transparent); box-decoration-break: clone; -webkit-box-decoration-break: clone; cursor: pointer; }
     .user-highlight[data-highlight-color="pink"] { --highlight-bg:#ff63b5; }
     .user-highlight[data-highlight-color="orange"] { --highlight-bg:#ff9f43; }
@@ -1976,11 +1998,11 @@
         </div>
       </div>
       <details class="common-search-control" id="mainCommonSearchControl" hidden>
-        <summary class="statute-nav-depth-handle" id="mainCommonSearchSummary" aria-label="Choose common matching unit" title="Choose common matching unit"></summary>
+        <summary class="statute-nav-depth-handle" id="mainCommonSearchSummary" aria-label="Choose maximum common matching unit" title="Choose maximum common matching unit"></summary>
         <div class="common-search-popover" id="mainCommonSearchPopover" role="menu" aria-label="Common matching unit">
           <div class="common-depth-group" id="mainCommonStatuteRow"></div>
           <div class="common-depth-group" id="mainCommonCfrRow"></div>
-          <p class="common-search-note">Every search clause must match within the selected common legal unit.</p>
+          <p class="common-search-note">Choose the largest unit allowed to combine evidence. Results show the deepest matching unit.</p>
         </div>
       </details>
       <span class="main-citation-toolbar" id="mainCitationToolbar">
@@ -2130,7 +2152,7 @@
         <div class="about-table-wrap"><table class="about-table" aria-label="Search modifiers"><thead><tr><th scope="col">Modifier</th><th scope="col">What it does</th></tr></thead><tbody>
           <tr><th scope="row"><code>in:</code></th><td>Limit the search to a source, content type, citation, or citation range. <code>in:INA 212(a)</code> searches that subsection and its descendants.</td></tr>
           <tr><th scope="row"><code>cites:</code></th><td>Find searched content that contains a reference to the named provision or one of its descendants. <code>cites:212</code> looks for references to INA 212; it does not search inside INA 212.</td></tr>
-          <tr><th scope="row"><code>common:</code></th><td>Choose the legal unit within which all terms and citation requirements must match. Try <code>common:section</code>, <code>common:subsection</code>, or <code>common:paragraph</code>; CFR depths also accept <code>P1</code>–<code>P6</code>. By default, matching uses the deepest citable unit.</td></tr>
+          <tr><th scope="row"><code>common:</code></th><td>Set the largest legal unit allowed to combine matching terms and citations. Results use the deepest qualifying common ancestor; this never expands an <code>in:</code> scope. Try <code>common:section</code>, <code>common:subsection</code>, or <code>common:paragraph</code>; CFR depths also accept <code>P1</code>–<code>P6</code>. By default, matching uses the deepest citable unit.</td></tr>
           <tr><th scope="row"><code>has:</code></th><td>Return legal-text units associated with saved notes or highlights. <code>has:notes</code> finds annotated law; <code>has:highlights</code> finds highlighted law. This filters the legal text, rather than searching the note body.</td></tr>
         </tbody></table></div>
         <h3>Values you can use with <code>in:</code></h3>
@@ -2144,8 +2166,10 @@
           <tr><th scope="row"><code>in:highlights-exact</code></th><td>Only the exact text you highlighted.</td></tr>
         </tbody></table></div>
         <p>With no <code>in:</code> modifier, a text search includes legal text and your personal notes. Official editorial annotations are searched separately with <code>in:annotations</code>. Highlighted legal text remains part of ordinary legal searches.</p>
-        <p>Space-separated words must all match. Use quotes for an exact phrase and <code>OR</code> for alternatives: <code>"good moral character"</code> or <code>(asylum OR refugee) eligibility</code>. <code>NOT</code> and nested alternative groups are not supported.</p>
-        <p>Comma-separated values within one modifier are alternatives: <code>in:212,237 waiver</code> searches either provision. Separate modifiers intersect: <code>in:237 in:highlights waiver</code> searches highlighted units within INA 237. Put modifiers outside parenthesized word groups. To open comparison panes, separate complete citations with a comma and a space: <code>INA 212, INA 237</code>.</p>
+        <p>Space-separated expressions must all match. Parentheses offer alternatives: <code>(asylum refugee) eligibility</code> requires either alternative plus eligibility. Nest groups freely; <code>OR</code> also offers alternatives. The words <code>AND</code> and <code>NOT</code> are ordinary search terms.</p>
+        <p>Double parentheses mean <strong>exclusive-or</strong>: <code>((asylum refugee withholding))</code> matches exactly one choice; two or more choices are excluded. Prefix any expression with <code>-</code> to exclude it, as in <code>-(asylum refugee)</code>. <code>-in:237(a)</code> removes that source text before matching.</p>
+        <p>Use <code>word:6</code> for a whole word: it matches “6-year” and “(6)”, but excludes “16”, “60”, and “6.5”. <code>word:(6 six)</code> offers whole-word alternatives. Quotes preserve entered whitespace exactly, including repeated spaces and tabs: <code>"good moral character"</code>.</p>
+        <p>Comma-separated values within one modifier are alternatives: <code>in:212,237 waiver</code> searches either provision. Separate modifiers intersect: <code>in:237 in:highlights waiver</code> searches highlighted units within INA 237. Modifiers may appear within groups and apply to their own branch. To open comparison panes, separate complete citations with a comma and a space: <code>INA 212, INA 237</code>.</p>
       </article>
       <article class="source-card source-card-full about-section" id="aboutExamplesCard">
         <h2>Search combinations to try</h2>
@@ -2263,9 +2287,9 @@
         <section class="settings-section" aria-labelledby="workspaceSettingsHeading">
           <h3 class="settings-section-heading" id="workspaceSettingsHeading">Search &amp; workspace</h3>
           <form class="settings-input-block" id="defaultStartupQueryForm">
-            <label for="defaultStartupQueryInput"><strong>Default search or citation on startup</strong><small>Used only when the page URL has no <code>?q=</code> value. Clear this field to open with an empty search bar.</small></label>
+            <label for="defaultStartupQueryInput"><strong>Default search or citation on startup</strong><small>Used when the page URL has no shared search or citation. Clear this field to open with an empty search bar.</small></label>
             <div class="settings-input-row">
-              <input class="field" id="defaultStartupQueryInput" maxlength="500" autocomplete="off" spellcheck="false" placeholder="Leave empty for no startup search">
+              <input class="field" id="defaultStartupQueryInput"  autocomplete="off" spellcheck="false" placeholder="Leave empty for no startup search">
               <button class="button primary" id="applyDefaultStartupQueryButton" type="submit">Apply</button>
               <button class="button" id="clearDefaultStartupQueryButton" type="button">Clear</button>
             </div>
@@ -2362,6 +2386,36 @@
           <label class="settings-toggle" for="selectionUpdatesSearchToggle">
             <span><strong>Update search bar when selecting a citation</strong><small>On by default. Selecting a citation in a reader updates its search bar. Sidebar actions always use the highlighted citation, even when this is off.</small></span>
             <input id="selectionUpdatesSearchToggle" type="checkbox" role="switch">
+          </label>
+          <div class="settings-toggle">
+            <span><label for="footnoteGroupDepthSelect"><strong>Group footnotes by citation level</strong></label><small>Collect each unit’s footnotes at its end, including footnotes in its deeper citations. Section is the default. A footnote attached above the selected level stays with its own citation.</small></span>
+            <select class="field" id="footnoteGroupDepthSelect">
+              <option value="0">Section</option>
+              <option value="1">Subsection / CFR paragraph 1</option>
+              <option value="2">Paragraph / CFR paragraph 2</option>
+              <option value="3">Subparagraph / CFR paragraph 3</option>
+              <option value="4">Clause / CFR paragraph 4</option>
+              <option value="5">Subclause / CFR paragraph 5</option>
+              <option value="6">Item / CFR paragraph 6</option>
+              <option value="7">Subitem</option>
+              <option value="8">Subsubitem</option>
+            </select>
+          </div>
+          <div class="settings-toggle">
+            <span><label for="sameSectionReferenceActionSelect"><strong>Click a reference within the same section</strong></label><small>Jump updates the search bar and moves to the citation. Split opens another pane; Insert toggles an excerpt beneath the citing provision.</small></span>
+            <select class="field" id="sameSectionReferenceActionSelect">
+              <option value="jump">Jump</option><option value="split">Split</option><option value="insert">Insert</option>
+            </select>
+          </div>
+          <div class="settings-toggle">
+            <span><label for="differentSectionReferenceActionSelect"><strong>Click a reference to a different section</strong></label><small>Choose independently from same-section references. If Split or Insert is unavailable, the reference follows its usual destination.</small></span>
+            <select class="field" id="differentSectionReferenceActionSelect">
+              <option value="jump">Jump</option><option value="split">Split</option><option value="insert">Insert</option>
+            </select>
+          </div>
+          <label class="settings-toggle" for="includeSameSectionJumpsInHistoryToggle">
+            <span><strong>Include same-section jumps in navigation history</strong><small>On by default. Back returns to the reading position and search text you left when following a reference within the same section.</small></span>
+            <input id="includeSameSectionJumpsInHistoryToggle" type="checkbox" role="switch">
           </label>
           <label class="settings-toggle" for="scrollUpdatesSearchToggle">
             <span><strong>Update search bars while scrolling</strong><small>Off by default. Search bars follow your reading position up to the selected depth. Scrolling does not add history; using a citation saves it. Sidebar buttons still act on the highlighted citation.</small></span>
@@ -2967,7 +3021,7 @@
 
     const defaultProfile = () => ({
       schemaVersion: 5,
-      queryVersion: 2,
+      queryVersion: 3,
       profileId: makeId("profile"),
       createdAt: new Date().toISOString(),
       updatedAt: null,
@@ -2976,12 +3030,28 @@
       highlights: [],
       annotationOrdinals: {},
       tipProgress: { schemaVersion: 1, currentTipId: null, lastAdvancedLocalDate: null, dismissedLocalDate: null },
-      preferences: { theme: "light", showDetailedStatus: false, hideTopThemeControls: false, hideLocalShareWarning: false, useHostedShareLinks: true, statutoryLinkCitationSystem: "view", statutoryLinkCitationSystemVersion: 2, highlightInaCitationLinks: false, notesUseHandwrittenFont: false, statutoryNavigationSystem: "ina", statuteSectionDisplay: "hierarchy", automaticStatutoryNavigationSystem: false, splitAuthoritySearchPanes: false, legalNavigatorVisibility: "single", scrollUpdatesSearch: false, scrollSearchDepth: 2, selectionUpdatesSearch: true, pageViewOffsetPercent: DEFAULT_READING_OFFSET_PERCENT, mainNavigatorCollapsed: false, defaultCopyFormat: "simple", simpleCopyIncludeCitation: false, citationCopyPreface: "[citation] - [text]", citationCopyPrefaceVersion: 3, expandSearchResultsByDefault: true, showCfrChapterSubchapterInSearchHierarchy: false, syncCfrCommonDepthFromStatute: true, persistInlineReferenceInsertions: false, animatedCitationJumps: true, statuteNavigationDepth: STATUTE_NAVIGATION_DEPTHS.length - 1, cfrNavigationDepth: CFR_NAVIGATION_DEPTHS.length - 1, highlightDefinedTerms: false, automaticCfrUpdates: false, backupReminder: "weekly", defaultStartupQuery: DEFAULT_STARTUP_QUERY },
+      preferences: { theme: "light", showDetailedStatus: false, hideTopThemeControls: false, hideLocalShareWarning: false, useHostedShareLinks: true, statutoryLinkCitationSystem: "view", statutoryLinkCitationSystemVersion: 2, highlightInaCitationLinks: false, notesUseHandwrittenFont: false, statutoryNavigationSystem: "ina", statuteSectionDisplay: "hierarchy", automaticStatutoryNavigationSystem: false, splitAuthoritySearchPanes: false, legalNavigatorVisibility: "single", scrollUpdatesSearch: false, scrollSearchDepth: 2, selectionUpdatesSearch: true, includeSameSectionJumpsInHistory: true, footnotesAfterCitation: false, footnoteGroupDepth: 0, sameSectionReferenceAction: "jump", differentSectionReferenceAction: "jump", pageViewOffsetPercent: DEFAULT_READING_OFFSET_PERCENT, mainNavigatorCollapsed: false, defaultCopyFormat: "simple", simpleCopyIncludeCitation: false, citationCopyPreface: "[citation] - [text]", citationCopyPrefaceVersion: 3, expandSearchResultsByDefault: true, showCfrChapterSubchapterInSearchHierarchy: false, syncCfrCommonDepthFromStatute: true, persistInlineReferenceInsertions: false, animatedCitationJumps: true, statuteNavigationDepth: STATUTE_NAVIGATION_DEPTHS.length - 1, cfrNavigationDepth: CFR_NAVIGATION_DEPTHS.length - 1, highlightDefinedTerms: false, automaticCfrUpdates: false, backupReminder: "weekly", defaultStartupQuery: DEFAULT_STARTUP_QUERY },
       referenceInsertions: emptyReferenceInsertions()
     });
 
     function isValidProfile(value) {
       return Boolean(value && Number(value.schemaVersion) === 5 && Array.isArray(value.notes) && value.notes.every(note => typeof note?.text === "string") && value.preferences && typeof value.preferences === "object");
+    }
+
+    function normalizeReaderDisplayPreferences(preferences = {}) {
+      const legacyDepth = preferences.footnotePlacement === "parent" ? Number(preferences.footnoteParentDepth) || 1
+        : preferences.footnotePlacement === "section" ? 0
+        : preferences.footnotePlacement === "citation" || preferences.footnotesAfterCitation === true ? 8 : 0;
+      const depth = Number(preferences.footnoteGroupDepth ?? legacyDepth);
+      const footnoteGroupDepth = Number.isInteger(depth) && depth >= 0 && depth <= 8 ? depth : 0;
+      return { footnoteGroupDepth, footnotesAfterCitation: footnoteGroupDepth > 0,
+        sameSectionReferenceAction: ["jump", "split", "insert"].includes(preferences.sameSectionReferenceAction) ? preferences.sameSectionReferenceAction : "jump",
+        differentSectionReferenceAction: ["jump", "split", "insert"].includes(preferences.differentSectionReferenceAction) ? preferences.differentSectionReferenceAction : "jump" };
+    }
+
+    function footnoteLayoutKey(preferences = profile.preferences) {
+      const normalized = normalizeReaderDisplayPreferences(preferences);
+      return normalized.footnoteGroupDepth ? `group:${normalized.footnoteGroupDepth}` : "section";
     }
 
     function normalizeProfile(value) {
@@ -2991,7 +3061,7 @@
       normalized.preferences = Object.fromEntries(Object.entries(normalized.preferences || {}).filter(([key]) => Object.hasOwn(defaults.preferences, key)));
       const importedPreferences = normalized.preferences;
       const previousQueryVersion = Number(normalized.queryVersion) || 1;
-      normalized.queryVersion = 2;
+      normalized.queryVersion = 3;
       if (importedPreferences.defaultStartupQuery) importedPreferences.defaultStartupQuery = globalThis.INA_SEARCH_COMMAND.migrateQuery(importedPreferences.defaultStartupQuery, previousQueryVersion);
       normalized.notes = normalized.notes.map(sourceNote => {
         const note = { ...sourceNote };
@@ -3020,6 +3090,10 @@
       normalized.preferences.scrollUpdatesSearch = normalized.preferences.scrollUpdatesSearch === true;
       normalized.preferences.scrollSearchDepth = normalizeScrollSearchDepth(normalized.preferences.scrollSearchDepth);
       normalized.preferences.selectionUpdatesSearch = normalized.preferences.selectionUpdatesSearch !== false;
+      Object.assign(normalized.preferences, normalizeReaderDisplayPreferences(value?.preferences || {}));
+      delete normalized.preferences.footnotePlacement;
+      delete normalized.preferences.footnoteParentDepth;
+      normalized.preferences.includeSameSectionJumpsInHistory = normalized.preferences.includeSameSectionJumpsInHistory !== false;
       normalized.preferences.pageViewOffsetPercent = normalizeReadingOffsetPercent(normalized.preferences.pageViewOffsetPercent);
       normalized.preferences.mainNavigatorCollapsed = normalized.preferences.mainNavigatorCollapsed === true;
       normalized.preferences.defaultCopyFormat = normalized.preferences.defaultCopyFormat === "custom" ? "custom" : "simple";
@@ -3054,7 +3128,7 @@
       normalized.preferences.automaticCfrUpdates = normalized.preferences.automaticCfrUpdates === true;
       normalized.preferences.backupReminder = normalized.preferences.backupReminder === "disabled" ? "disabled" : "weekly";
       normalized.preferences.defaultStartupQuery = Object.hasOwn(normalized.preferences, "defaultStartupQuery")
-        ? String(normalized.preferences.defaultStartupQuery || "").trim().slice(0, 500)
+        ? String(normalized.preferences.defaultStartupQuery || "").trim()
         : DEFAULT_STARTUP_QUERY;
       normalized.referenceInsertions = normalized.preferences.persistInlineReferenceInsertions
         ? normalizeReferenceInsertions(normalized.referenceInsertions)
@@ -3132,7 +3206,7 @@
       showDetailedStatusToggle: $("#showDetailedStatusToggle"), hideTopThemeControlsToggle: $("#hideTopThemeControlsToggle"), inaCitationLinksToggle: $("#inaCitationLinksToggle"), highlightInaCitationLinksToggle: $("#highlightInaCitationLinksToggle"), definedTermHighlightingToggle: $("#definedTermHighlightingToggle"), notesUseHandwrittenFontToggle: $("#notesUseHandwrittenFontToggle"), automaticCfrUpdatesToggle: $("#automaticCfrUpdatesToggle"),
       browserConflictActions: $("#browserConflictActions"), reloadBrowserProfileButton: $("#reloadBrowserProfileButton"), mergeBrowserProfileButton: $("#mergeBrowserProfileButton"),
       splitAuthoritySearchPanesToggle: $("#splitAuthoritySearchPanesToggle"), legalNavigatorVisibilitySelect: $("#legalNavigatorVisibilitySelect"), syncCfrCommonDepthFromStatuteToggle: $("#syncCfrCommonDepthFromStatuteToggle"), expandSearchResultsByDefaultToggle: $("#expandSearchResultsByDefaultToggle"), showCfrChapterSubchapterInSearchHierarchyToggle: $("#showCfrChapterSubchapterInSearchHierarchyToggle"),
-      automaticStatutoryNavigationSystemToggle: $("#automaticStatutoryNavigationSystemToggle"), scrollUpdatesSearchToggle: $("#scrollUpdatesSearchToggle"), scrollSearchDepthSelect: $("#scrollSearchDepthSelect"), selectionUpdatesSearchToggle: $("#selectionUpdatesSearchToggle"), pageViewOffsetInput: $("#pageViewOffsetInput"), animatedCitationJumpsToggle: $("#animatedCitationJumpsToggle"), statuteSectionDisplaySelect: $("#statuteSectionDisplaySelect"), statuteNavigationDepthSelect: $("#statuteNavigationDepthSelect"), cfrNavigationDepthSelect: $("#cfrNavigationDepthSelect"),
+      automaticStatutoryNavigationSystemToggle: $("#automaticStatutoryNavigationSystemToggle"), scrollUpdatesSearchToggle: $("#scrollUpdatesSearchToggle"), scrollSearchDepthSelect: $("#scrollSearchDepthSelect"), selectionUpdatesSearchToggle: $("#selectionUpdatesSearchToggle"), includeSameSectionJumpsInHistoryToggle: $("#includeSameSectionJumpsInHistoryToggle"), footnoteGroupDepthSelect: $("#footnoteGroupDepthSelect"), sameSectionReferenceActionSelect: $("#sameSectionReferenceActionSelect"), differentSectionReferenceActionSelect: $("#differentSectionReferenceActionSelect"), pageViewOffsetInput: $("#pageViewOffsetInput"), animatedCitationJumpsToggle: $("#animatedCitationJumpsToggle"), statuteSectionDisplaySelect: $("#statuteSectionDisplaySelect"), statuteNavigationDepthSelect: $("#statuteNavigationDepthSelect"), cfrNavigationDepthSelect: $("#cfrNavigationDepthSelect"),
       persistInlineReferenceInsertionsToggle: $("#persistInlineReferenceInsertionsToggle"), referenceInsertionsUnavailableCount: $("#referenceInsertionsUnavailableCount"), removeUnavailableReferenceInsertionsButton: $("#removeUnavailableReferenceInsertionsButton"),
       backupReminderToggle: $("#backupReminderToggle"),
       defaultStartupQueryForm: $("#defaultStartupQueryForm"), defaultStartupQueryInput: $("#defaultStartupQueryInput"), defaultStartupQueryFeedback: $("#defaultStartupQueryFeedback"),
@@ -3477,6 +3551,7 @@
       for (const note of section.notes || []) registerStatutoryReferences(note.references);
     }
     const compactStatutePathIndexes = new Map();
+    const compactCfrPathIndexes = new WeakMap();
 
     function romanNumeralForValue(value) {
       let remaining = Number(value);
@@ -5325,7 +5400,10 @@
         }
       }
       const compact = source.match(/^(?:part\s*)?(\d+[a-z]*)\.([a-z]+)$/i);
-      const parsedUnits = compact ? [{ kind: "part", number: compact[1] }, { kind: "subpart", number: compact[2] }] : namedHierarchyUnits(source);
+      // A bare number before a named subpart identifies its parent part.
+      // Preserve that boundary before collecting named hierarchy units.
+      const namedSource = source.replace(/^(\d+[a-z]*)\s+(?=sub(?:part|pt)\.?\s)/i, "Part $1 ");
+      const parsedUnits = compact ? [{ kind: "part", number: compact[1] }, { kind: "subpart", number: compact[2] }] : namedHierarchyUnits(namedSource);
       const requestedTitle = parsedUnits.find(unit => unit.kind === "title");
       if (requestedTitle && Number(requestedTitle.number) !== Number(titleNumber)) return { type: "cfr", recognized: true, valid: false, label: `${Number(titleNumber)} CFR ${source}`, message: "The repeated CFR title does not match the citation prefix." };
       const units = parsedUnits.filter(unit => unit.kind !== "title");
@@ -5365,21 +5443,36 @@
       return null;
     }
 
+    function compactCfrPathIndex(record) {
+      const structure = globalThis.INASearchCfrHierarchy.index(record);
+      if (compactCfrPathIndexes.has(structure)) return compactCfrPathIndexes.get(structure);
+      const byCompact = new Map();
+      for (const descriptors of structure.byCompact.values()) for (const descriptor of descriptors) {
+        // CFR clauses use lowercase Romans at levels three and six. Letters
+        // such as (i) at level one or (I)/(C) at level four stay alphabetic.
+        const unitTypes = descriptor.unitTypes.map((type, index) => (index === 2 || index === 5) && type === 3 ? 3 : 0);
+        for (const inputParts of statutePathAliasParts({ ...descriptor, unitTypes })) {
+          const compact = inputParts.join("").toLowerCase();
+          if (!byCompact.has(compact)) byCompact.set(compact, []);
+          const candidates = byCompact.get(compact);
+          if (!candidates.some(candidate => compactCandidateIdentity(candidate) === compactCandidateIdentity(descriptor))) candidates.push({ ...descriptor, inputParts });
+        }
+      }
+      compactCfrPathIndexes.set(structure, byCompact);
+      return byCompact;
+    }
+
     function resolveIndexedCfrPath(record, raw) {
       if (!raw) return { path: [], ambiguity: null };
-      const structure = globalThis.INASearchCfrHierarchy.index(record);
       const syntax = globalThis.INA_SEARCH_COMMAND.scanCitationPath(raw), inputCompact = String(raw).replace(/[^A-Za-z0-9-]/g, "");
       if (syntax.status !== "complete") return null;
-      let candidates = [...(structure.byCompact.get(inputCompact.toLowerCase()) || [])];
+      let candidates = [...(compactCfrPathIndex(record).get(inputCompact.toLowerCase()) || [])];
       if (syntax.segments.length !== 1 || syntax.segments[0].kind !== "compact") {
         candidates = candidates.filter(candidate => globalThis.INA_SEARCH_COMMAND.matchCitationPath(syntax, candidate));
         const exact = candidates.filter(candidate => globalThis.INA_SEARCH_COMMAND.matchCitationPath(syntax, candidate, { unitMatches: (token, i) => token === candidate.path[i] }));
         if (exact.length) candidates = exact;
       }
-      if (/[A-Z]/.test(inputCompact)) candidates = candidates.filter(candidate => {
-        const spelling = candidate.path.join("");
-        return [...inputCompact].every((letter, i) => !/[A-Z]/.test(letter) || letter === spelling[i]);
-      });
+      if (/[A-Z]/.test(inputCompact)) candidates = candidates.filter(candidate => romanCaseMatches(inputCompact, candidate));
       if (!candidates.length) return null;
       // A printed numeric paragraph takes precedence over a decimal alias
       // for a Roman clause at the same parent (for example §1357(a)(2)/(ii)).
@@ -5389,7 +5482,7 @@
       const authority = `${record.title} CFR ${record.section}`;
       const ambiguity = candidates.length > 1 ? {
         selectedPath: selected.path, inputCompact, compactHyphens: true,
-        stablePrefixLength: selected.path.slice(0, divergence).join("").length,
+        stablePrefixLength: selected.inputParts.slice(0, divergence).join("").length,
         commonLabel: authority + canonicalPath(selected.path.slice(0, divergence)),
         options: candidates.map(candidate => ({ path: candidate.path, label: canonicalPath(candidate.path.slice(divergence)), fullLabel: authority + canonicalPath(candidate.path), compactSuffix: candidate.path.slice(divergence).join(""), compactEdits: globalThis.INA_SEARCH_COMMAND.citationPathEdits(raw, syntax, candidate, divergence, { compactHyphens: true }) }))
       } : null;
@@ -5616,7 +5709,7 @@
         query: pane?.entry?.mode === "reader" ? pane.result?.label || String(command || "") : String(command || ""),
         mode: pane?.entry?.mode || "reader",
         authority: pane?.entry?.authority || null,
-        queryVersion: 2, queryGroup: pane?.entry?.queryGroup || null,
+        queryVersion: 3, queryGroup: pane?.entry?.queryGroup || null,
         targetPath: [...(pane?.result?.path || [])],
         statuteHierarchyAuthority: pane?.readerState?.statuteHierarchyAuthority,
         targetOccurrence: pane?.readerState?.explicitOccurrenceTarget || null,
@@ -5660,7 +5753,7 @@
       if (!pane || pane.suppressCommandHistory) return false;
       const current = pane.commandHistory[pane.commandHistoryIndex] || null;
       if (current && source) pane.commandHistory[pane.commandHistoryIndex] = { ...current, ...source };
-      if (current?.command === target.command && (current.query || current.command) === (target.query || target.command)) {
+      if (Boolean(source?.restoreReadingPosition ?? current?.restoreReadingPosition) === Boolean(target.restoreReadingPosition) && (!target.restoreReadingPosition || (source || current)?.scrollTop === target.scrollTop && (source || current)?.scrollLeft === target.scrollLeft) && current?.command === target.command && (current.query || current.command) === (target.query || target.command)) {
         pane.commandHistory[pane.commandHistoryIndex] = { ...current, ...target };
         updateFocusedPaneHistoryButtons(pane);
         return false;
@@ -5689,8 +5782,10 @@
       if (compactAuthority && ["ina", "usc", "8usc", "cfr"].some(authority => authority.startsWith(compactAuthority))) return true;
       if (/^\d+(?:c(?:f(?:r)?)?)?$/i.test(compactAuthority)) return true;
       if (/^p(?:a(?:r(?:t)?)?)?\s*\d*[a-z]?(?:-\d*[a-z]?)?$/i.test(input)) return true;
-      const locator = globalThis.INA_SEARCH_COMMAND.readCitationLocator(input, 0, { whole: true });
-      if (locator?.end === input.length) return true;
+      // Prefix classification needs the actual citation boundary. Strict operand
+      // validation consumes rejected trailing prose, which is not citation evidence.
+      const locator = globalThis.INA_SEARCH_COMMAND.readCitationLocator(input);
+      if (locator && (locator.end === input.length || /^[()a-z0-9]+$/i.test(input.slice(locator.end)))) return true;
       const ina = input.match(/^i\.?\s*n\.?\s*a\.?(.*)$/i);
       if (ina) return /^\s*(?:§+\s*)?(?:\d[\w.-]*(?:\s*\([^)]*\))*\s*(?:\([^)]*)?|(?:title|chapter|subchapter|part|section)\b.*)?$/i.test(ina[1]);
       const usc = input.match(/^(?:8\s*)?u\.?\s*s\.?\s*c\.?(.*)$/i);
@@ -6057,12 +6152,14 @@
       pane.typingCommitTimer = null;
       const returning = Number(offset) < 0 && Boolean(pane.readerState?.scrollSearchLocation);
       const current = pane.commandHistory[pane.commandHistoryIndex];
-      if (current && !returning) pane.commandHistory[pane.commandHistoryIndex] = focusedPaneHistorySnapshot(pane, current.command);
+      if (current && !returning) pane.commandHistory[pane.commandHistoryIndex] = { ...current, ...focusedPaneHistorySnapshot(pane, current.restoreReadingPosition ? pane.input.value : current.command) };
       const nextIndex = pane.commandHistoryIndex + (returning ? 0 : Number(offset || 0));
       if (nextIndex < 0 || nextIndex >= pane.commandHistory.length) return false;
       const target = pane.commandHistory[nextIndex];
+      pane.historyRestoreRevision = (pane.historyRestoreRevision || 0) + 1;
+      pane.restoringReadingPosition = target.restoreReadingPosition === true;
       pane.pendingCommandHistoryRestore = { ...structuredCloneSafe(target),
-        returnToCitation: returning || target.mode === "reader" && profile.preferences.scrollUpdatesSearch === true };
+        returnToCitation: !target.restoreReadingPosition && (returning || target.mode === "reader" && profile.preferences.scrollUpdatesSearch === true) };
       pane.scrollSearchRestorePending = true;
       pane.suppressCommandHistory = true;
       const query = target.query || target.command;
@@ -6073,7 +6170,7 @@
         finally { state.restoringLegalHistory = false; }
       });
       pane.suppressCommandHistory = false;
-      if (!opened) { pane.pendingCommandHistoryRestore = null; pane.scrollSearchRestorePending = false; return false; }
+      if (!opened) { pane.pendingCommandHistoryRestore = null; pane.scrollSearchRestorePending = false; pane.restoringReadingPosition = false; return false; }
       pane.commandHistoryIndex = nextIndex;
       pane.editSourceSnapshot = null;
       pane.lastAcceptedCommand = target.command;
@@ -6088,6 +6185,11 @@
       if (legalReaderBusy(pane.detail)) return false;
       if (target.mode === "search-tree" && (!pane.searchState?.result || pane.searchState.generation !== pane.occurrenceGeneration)) return false;
       pane.pendingCommandHistoryRestore = null;
+      const restoreRevision = pane.historyRestoreRevision;
+      if (target.restoreReadingPosition) {
+        cancelLegalReaderScroll(pane.scrollRoot);
+        restoreReaderPositionNotes(target, pane.detail);
+      }
       if (target.query && target.command !== target.query) {
         pane.entry = { ...pane.entry, text: target.command, descriptor: { ...pane.entry.descriptor, text: target.command } };
         pane.input.value = target.command;
@@ -6099,12 +6201,22 @@
       if (target.mode === "search-tree" && pane.searchState && target.searchState?.selectedResult) { pane.scrollSearchRestorePending = false; void restoreOccurrenceResult(pane, target.searchState.selectedResult); return true; }
       if (target.mode === "search-tree" && pane.searchState && target.searchState) renderOccurrenceRows(pane, target.searchState.offset || 0, target.searchState.sectionId || target.searchState.bucketId || pane.searchState.activeSectionId);
       requestAnimationFrame(() => {
-        if (target.returnToCitation) withFocusedCitationPane(pane, () => {
+        if (pane.historyRestoreRevision !== restoreRevision) return;
+        const changedFootnoteLayout = target.restoreReadingPosition && (target.footnoteLayout || (target.footnotesAfterCitation === true ? "citation" : "section")) !== footnoteLayoutKey();
+        if (changedFootnoteLayout && restoreReaderPositionAnchor(target, pane.detail, pane.scrollRoot)) { /* Restored the source position in the new layout. */ }
+        else if (target.returnToCitation || changedFootnoteLayout) withFocusedCitationPane(pane, () => {
           const anchor = shareCitationAnchor(pane.detail, parseCitation(target.query || target.command));
           scrollStatuteAnchorToReadingLine(anchor, true);
         });
-        else pane.scrollRoot.scrollTop = Math.max(0, Number(target.scrollTop) || 0);
-        requestAnimationFrame(() => { pane.scrollSearchRestorePending = false; });
+        else {
+          pane.scrollRoot.scrollTop = Math.max(0, Number(target.scrollTop) || 0);
+          if (target.restoreReadingPosition) pane.scrollRoot.scrollLeft = Math.max(0, Number(target.scrollLeft) || 0);
+        }
+        requestAnimationFrame(() => {
+          if (pane.historyRestoreRevision !== restoreRevision) return;
+          pane.scrollSearchRestorePending = false;
+          pane.restoringReadingPosition = false;
+        });
       });
       return true;
     }
@@ -6130,11 +6242,14 @@
         if (depth || token.type !== "atom" || token.kind !== "word" || token.escaped || !/^common:/i.test(token.value)) continue;
         let end = token.end;
         if (/^common:$/i.test(token.value) && lexed.tokens[index + 1]?.type === "atom" && lexed.tokens[index + 1]?.kind === "word") end = lexed.tokens[++index].end;
+        // Remove the modifier's following separator as well, so joining the
+        // surviving tokens does not duplicate a gap or alter quoted spaces.
+        end += input.slice(end).match(/^\s*/)[0].length;
         ranges.push([token.start, end]);
       }
       let output = input;
       for (const [start, end] of ranges.reverse()) output = `${output.slice(0, start)}${output.slice(end)}`;
-      return output.replace(/[ \t]{2,}/g, " ").trim();
+      return output.trim();
     }
 
     function commandWithCommonLevels(value, authorities, levels) {
@@ -6200,8 +6315,8 @@
       const authorities = pane.entry?.queryGroup === "ina" ? ["statute"] : pane.entry?.queryGroup === "cfr" ? ["cfr"] : legalAuthoritiesForAst(ast);
       pane.commonControl.hidden = !ast || !authorities.length;
       if (!ast || !authorities.length) { pane.commonControl.open = false; return; }
-      pane.commonSummary.setAttribute("aria-label", "Choose common matching unit");
-      pane.commonSummary.title = "Choose common matching unit";
+      pane.commonSummary.setAttribute("aria-label", "Choose maximum common matching unit");
+      pane.commonSummary.title = "Choose maximum common matching unit";
       pane.commonMenu.setAttribute("role", "menu");
       pane.commonMenu.setAttribute("aria-label", "Common matching units");
       pane.commonMenu.innerHTML = authorities.map(authority => {
@@ -6479,11 +6594,13 @@
     }
 
     function artifactKindsForAst(ast) {
+      if (ast?.expression) return ["notes"];
       if (ast?.branches) return ast.branches.some(branch => branch.kind === "notes") ? ["notes"] : [];
       return ast?.has?.length ? [] : ast?.scope?.contentScopes?.filter(kind => kind === "notes") || ["notes"];
     }
 
     function legalAuthoritiesForAst(ast) {
+      if (ast?.expression) return ["statute", "cfr"];
       if (ast?.branches) return [...new Set(ast.branches.filter(branch => branch.kind !== "notes").flatMap(branch => {
         if (!branch.locations.length) return ["statute", "cfr"];
         return branch.locations.map(location => parseSearchScope(location)?.family === "cfr" ? "cfr" : "statute");
@@ -6492,6 +6609,18 @@
     }
 
     function resolveStructuredQuery(ast) {
+      if (ast.expression) {
+        const visit = node => {
+          if (!node) return node;
+          if (node.children) return { ...node, children: node.children.map(visit) };
+          if (node.child) return { ...node, child: visit(node.child) };
+          if (!["in", "cites"].includes(node.type) || node.type === "in" && /^(?:law|notes|annotations|highlights(?:-exact)?)$/i.test(node.value)) return { ...node };
+          const resolved = parseSearchScope(node.value);
+          if (!resolved?.valid) throw new Error(`${node.value}: ${resolved?.message || "This legal scope is not included in this edition."}`);
+          return { ...node, resolved };
+        };
+        return { queryVersion: 3, expression: visit(ast.expression) };
+      }
       const resolve = value => {
         const scope = parseSearchScope(value);
         if (!scope?.valid) throw new Error(`${value}: ${scope?.message || "This legal scope is not included in this edition."}`);
@@ -6507,6 +6636,16 @@
     }
 
     function structuredSearchGroups(plan) {
+      if (plan.expression) {
+        let annotations = false;
+        const visit = (node, negative = false) => {
+          if (node?.type === "not") return visit(node.child, !negative);
+          if (!negative && node?.type === "in" && /^annotations$/i.test(node.value)) annotations = true;
+          node?.children?.forEach(child => visit(child, negative));
+        };
+        visit(plan.expression);
+        return [{ id: "ina", authority: "statute" }, { id: "cfr", authority: "cfr" }, { id: "notes", authority: "notes" }, ...(annotations ? [{ id: "annotations", authority: "annotations" }] : [])];
+      }
       const groups = [];
       for (const [id, authority] of [["ina", "statute"], ["cfr", "cfr"]]) {
         const family = id === "ina" ? "usc" : "cfr";
@@ -6534,11 +6673,11 @@
         const groups = structuredSearchGroups(plan).filter(group => !pane.entry.queryGroup || pane.entry.queryGroup === group.id);
         const personal = { highlights: profile.highlights || [], notes: (profile.notes || []).map(note => ({ associations: note.associations, coverageScopes: (note.associations || []).filter(a => a.end).map(a => parseSearchScope(associationLabel(a))).filter(scope => scope.valid) })) };
         const entries = await Promise.all(groups.map(async group => {
-          if (group.id === "notes") return { authority: "notes", result: annotationResult(ast, "annotations", { branches: group.branches, citationScopes: plan.citationScopes, includeRecovery: true }) };
+          if (group.id === "notes") return { authority: "notes", result: annotationResult(ast, "annotations", { expression: plan.expression, branches: group.branches, citationScopes: plan.citationScopes, includeRecovery: true }) };
           const session = await createLegalOccurrenceSession({ sliceMs: 8 });
           sessions.push(session);
           if (cancelled) { session.cancel(); throw Object.assign(new Error("Search cancelled"), { name: "AbortError" }); }
-          const result = await session.search(ast, { authorities: group.id === "annotations" ? ["ina", "usc", "cfr"] : [group.authority], common: ast.common, plan: { ...plan, branches: group.branches }, personal });
+          const result = await session.search(ast, { authorities: group.id === "annotations" ? ["ina", "usc", "cfr"] : [group.authority], common: ast.common, contentKind: group.id === "annotations" ? "annotations" : "law", plan: { ...plan, branches: group.branches }, personal });
           return { authority: group.id, result };
         }));
         if (cancelled || pane.occurrenceGeneration !== generation || !pane.element?.isConnected) return;
@@ -6549,6 +6688,19 @@
         if (error?.name === "AbortError" || cancelled || pane.occurrenceGeneration !== generation) return;
         pane.detail.innerHTML = `<div class="empty-state"><div><h2>Search unavailable</h2><p>${escapeHtml(error.message)}</p></div></div>`;
       }
+    }
+
+    function annotationExpressionMatch(note, association, expression) {
+      const runtime = globalThis.INA_SEARCH_QUERY;
+      const spans = note.textReferences?.spans || [];
+      return runtime.evaluateExpression(expression, [{ note, association }], {
+        atom: node => runtime.matchAtom(String(note.text || ""), node),
+        cites: node => spans.filter(span => storedTargetsMatchCitationScope([span.targetKey || span.citation], node.resolved)),
+        in: (node, _item, context) => /^(?:notes)$/i.test(node.value) ? true
+          : /^(?:law|annotations|highlights(?:-exact)?)$/i.test(node.value) ? false
+          : Boolean(context?.contentKinds?.includes("notes") && association && associationMatchesCitationScope(association, node.resolved)),
+        has: () => false
+      });
     }
 
     function annotationTextMatchesAst(value, ast) {
@@ -6562,7 +6714,7 @@
     function annotationCandidateIds(kind, ast, citesScope = null) {
       const index = ensureAnnotationIndex(), source = kind === "notes" ? index?.notes : index?.highlights;
       let candidates = new Set(source?.keys?.() || []);
-      for (const clause of ast?.clauses || []) {
+      for (const clause of ast?.expression ? [] : ast?.clauses || []) {
         const alternatives = new Set();
         for (const alternative of clause.alternatives || []) {
           const needle = normalize(alternative?.value || "").split(/\s+/, 1)[0];
@@ -6689,12 +6841,14 @@
       };
       if (kinds.has("notes")) for (const note of profile.notes || []) {
         if (!noteCandidates.has(note.id)) continue;
-        if (!annotationTextMatchesAst(note.text, ast)) continue;
+        if (!options.expression && !annotationTextMatchesAst(note.text, ast)) continue;
         if (options.citesScope && !storedTargetsMatchCitationScope((note.textReferences?.spans || []).map(span => span.targetKey || span.citation), options.citesScope)) continue;
         if (options.citationScopes && !options.citationScopes.every(group => group.some(scope => storedTargetsMatchCitationScope((note.textReferences?.spans || []).map(span => span.targetKey || span.citation), scope)))) continue;
         if (!(note.associations || []).length) {
           if (!includeRecovery || (options.branches && !options.branches.some(branch => !branch.scopes.length))) continue;
-          const row = { authority: "annotations", recordId: "annotation-unassociated", recordKind: "annotation", citation: "Unassociated", readerCommand: "in:notes", path: [], kind: "note", occurrenceKey: `note:${note.id}:unassociated`, artifactKind: "note", artifactId: note.id, artifactAssociationKey: "", artifactText: String(note.text || ""), artifactColor: "", artifactUnassociated: true, artifactSort: { path: [], order: Number.MAX_SAFE_INTEGER }, target: { field: "annotation", path: [], start: 0, end: String(note.text || "").length } };
+          const matched = options.expression ? annotationExpressionMatch(note, null, options.expression) : null;
+          if (matched && !matched.matched) continue;
+          const row = { ...(matched ? { artifactEvidence: [...matched.evidence] } : {}), authority: "annotations", recordId: "annotation-unassociated", recordKind: "annotation", citation: "Unassociated", readerCommand: "in:notes", path: [], kind: "note", occurrenceKey: `note:${note.id}:unassociated`, artifactKind: "note", artifactId: note.id, artifactAssociationKey: "", artifactText: String(note.text || ""), artifactColor: "", artifactUnassociated: true, artifactSort: { path: [], order: Number.MAX_SAFE_INTEGER }, target: { field: "annotation", path: [], start: 0, end: String(note.text || "").length } };
           const leafId = "annotations:unassociated";
           if (!hierarchy.has(leafId)) hierarchy.set(leafId, { id: leafId, parentId: "", authority: "annotations", kind: "authority", number: "Unassociated", heading: "Notes needing an association", totalOccurrences: 0 });
           hierarchy.get(leafId).totalOccurrences += 1;
@@ -6705,7 +6859,11 @@
         for (const association of note.associations || []) {
           if (options.locationScope && !associationMatchesCitationScope(association, options.locationScope)) continue;
           if (options.branches && !options.branches.some(branch => branch.scopes.every(scope => associationMatchesCitationScope(association, scope)))) continue;
-          addRow(annotationRow("note", note, association, null, authority));
+          const matched = options.expression ? annotationExpressionMatch(note, association, options.expression) : null;
+          if (matched && !matched.matched) continue;
+          const row = annotationRow("note", note, association, null, authority);
+          if (row && matched) row.artifactEvidence = [...matched.evidence];
+          addRow(row);
         }
       }
       if (kinds.has("highlights")) for (const highlight of profile.highlights || []) for (const segment of highlight.segments || []) {
@@ -6729,7 +6887,7 @@
           const selected = rows.slice(start, start + limit).map(row => {
             const note = (profile.notes || []).find(note => note.id === row.artifactId);
             const cited = (note?.textReferences?.spans || []).filter(span => options.citationScopes?.some(group => group.some(scope => storedTargetsMatchCitationScope([span.targetKey || span.citation], scope))));
-            return { ...row, snippets: globalThis.INA_SEARCH_QUERY.previewText(row.artifactText || "", ast, cited) };
+            return { ...row, snippets: globalThis.INA_SEARCH_QUERY.previewText(row.artifactText || "", row.artifactEvidence ? { clauses: [] } : ast, row.artifactEvidence || cited) };
           });
           return { rows: selected, total: rows.length, returned: selected.length };
         }
@@ -6756,7 +6914,7 @@
         firstSourceOrder: sourceIndex * 1_000_000_000 + Number(section.firstSourceOrder || 0)
       }));
       return {
-        authority, sections, hierarchy, totalOccurrences: Number(source.totalOccurrences || 0),
+        authority, sections, hierarchy, totalGroups: Number(source.totalGroups ?? source.sections?.reduce((sum, section) => sum + (section.totalGroups ?? section.groups?.length ?? section.totalOccurrences), 0) ?? 0), totalOccurrences: Number(source.totalOccurrences || 0),
         materializeOccurrences({ sectionId, start = 0, limit = 80, contextCharacters = 90 } = {}) {
           const sourceSectionId = sourceSectionIds.get(sectionId);
           if (sourceSectionId === undefined) return { rows: [], total: 0, returned: 0 };
@@ -6775,6 +6933,7 @@
       const totalOccurrences = groups.reduce((sum, group) => sum + group.result.totalOccurrences, 0);
       return {
         authorityGroups: groups,
+        totalGroups: groups.reduce((sum, group) => sum + group.result.totalGroups, 0),
         sections,
         hierarchy,
         totalOccurrences,
@@ -6928,7 +7087,7 @@
         const review = row.artifactNeedsReview ? `<small class="artifact-needs-review">Needs review</small>` : "";
         return `<span class="occurrence-snippet-segment">${leading}${escapeHtml(prefix)}<mark data-highlight-color="${escapeHtml(row.artifactColor || "yellow")}" style="--artifact-color:${escapeHtml(HIGHLIGHT_COLOR_HEX[row.artifactColor] || HIGHLIGHT_COLOR_HEX.yellow)}">${escapeHtml(exact)}</mark>${escapeHtml(suffix)}${trailing}${review}</span>`;
       }
-      const snippets = row?.snippets?.length ? row.snippets : row?.snippet ? [row.snippet] : [];
+      const snippets = row?.grouped ? (row.snippet ? [row.snippet] : []) : row?.snippets?.length ? row.snippets : row?.snippet ? [row.snippet] : [];
       return snippets.map(snippet => `<span class="occurrence-snippet-segment">${occurrenceSnippetPartsHtml(snippet, row)}</span>`).join("");
     }
 
@@ -6939,9 +7098,21 @@
     const OCCURRENCE_WINDOW_ROW_STRIDE = 45;
     const OCCURRENCE_WINDOW_OVERSCAN_PX = 900;
 
+    function occurrenceCommonCellHtml(row, previous) {
+      if (!row.grouped || !row.commonCitation) return "";
+      if (row.groupId && previous?.groupId === row.groupId) return '<span class="occurrence-common-cell occurrence-common-continuation" aria-hidden="true"></span>';
+      return `<span class="occurrence-common-cell"><small>Common unit</small><button type="button" data-occurrence-group-open="${escapeHtml(row.commonReaderCommand || row.commonCitation)}" title="Open common unit ${escapeHtml(row.commonCitation)}">${escapeHtml(row.commonCitation)}</button></span>`;
+    }
+
     function occurrenceRowCitationLabel(row) {
-      if (row?.annotationHeading) return row.annotationHeading;
       const citation = String(row?.citation || "").trim();
+      if (row?.grouped && row.commonCitation) {
+        const common = String(row.commonCitation).trim();
+        if (citation === common) return "";
+        if (citation.startsWith(common) && /^[\s(]/.test(citation.slice(common.length))) return citation.slice(common.length).trim();
+        return citation;
+      }
+      if (row?.annotationHeading) return row.annotationHeading;
       const prefix = citation.match(/^INA\s+[^\s(]+/i)
         || citation.match(/^\d+\s+U\.?\s*S\.?\s*C\.?\s+[^\s(]+/i)
         || citation.match(/^\d+\s+C\.?\s*F\.?\s*R\.?\s+[^\s(]+/i);
@@ -7163,7 +7334,7 @@
           ? `<span class="occurrence-row-copy-controls" role="group" aria-label="Repair note"><button class="occurrence-row-copy" type="button" data-artifact-repair="${escapeHtml(row.artifactId)}" title="Repair association">↗</button><button class="occurrence-row-copy" type="button" data-artifact-delete="${escapeHtml(row.artifactId)}" title="Delete note">×</button></span>` : "";
         const selected = pane.searchState.selectedResult?.sectionId === sectionId && pane.searchState.selectedResult.index === start + index;
         const snippetId = `${pane.id || "main"}-hit-${sectionToken}-${start + index}-text`;
-        return `<div class="occurrence-row" data-legal-status="${escapeHtml(occurrenceResultStatus(row))}" role="listitem" aria-posinset="${start + index + 1}" aria-setsize="${materialized.total}" data-selected="${selected}" data-occurrence-row="${index}" data-occurrence-row-section="${escapeHtml(sectionToken)}"${row.artifactUnassociated ? " data-artifact-unassociated" : ""}${artifactStyle}><button class="occurrence-row-citation occurrence-row-open" type="button" tabindex="0" data-occurrence-open title="Open ${escapeHtml(row.citation)}" aria-label="Open ${escapeHtml(row.citation)}" aria-describedby="${escapeHtml(snippetId)}" aria-current="${selected ? "location" : "false"}">${escapeHtml(row.artifactUnassociated ? "Unassociated" : occurrenceRowCitationLabel(row))}</button>${repairControls}<span class="occurrence-row-text" id="${escapeHtml(snippetId)}">${occurrenceRowTextHtml(row)}</span></div>`;
+        return `<div class="occurrence-row${row.grouped && row.commonCitation ? " occurrence-group-row" : ""}" data-legal-status="${escapeHtml(occurrenceResultStatus(row))}" role="listitem" aria-posinset="${start + index + 1}" aria-setsize="${materialized.total}" data-selected="${selected}" data-occurrence-row="${index}" data-occurrence-row-section="${escapeHtml(sectionToken)}"${row.artifactUnassociated ? " data-artifact-unassociated" : ""}${artifactStyle}>${occurrenceCommonCellHtml(row, materialized.rows[index - 1])}<button class="occurrence-row-citation occurrence-row-open" type="button" tabindex="0" data-occurrence-open title="Open ${escapeHtml(row.citation)}" aria-label="Open ${escapeHtml(row.citation)}" aria-describedby="${escapeHtml(snippetId)}" aria-current="${selected ? "location" : "false"}">${escapeHtml(row.artifactUnassociated ? "Unassociated" : occurrenceRowCitationLabel(row))}</button>${repairControls}<span class="occurrence-row-text" id="${escapeHtml(snippetId)}">${occurrenceRowTextHtml(row)}</span></div>`;
       }).join("");
       if (container) {
         container.dataset.windowed = windowed ? "true" : "false";
@@ -7472,8 +7643,9 @@
         const metadata = occurrenceAuthorityMetadata(group.authority);
         const hits = Number(group.result.totalOccurrences || 0);
         const sections = Number(group.result.sections?.length || 0);
+        const matches = (group.result.sections || []).reduce((sum, section) => sum + (section.totalGroups ?? section.groups?.length ?? section.totalOccurrences ?? 0), 0);
         const body = occurrenceSectionPageHtml(group, expandResults, sectionPages.get(group.authority) || 0);
-        return `<section class="occurrence-authority-group" data-occurrence-authority="${escapeHtml(group.authority)}">${result.authorityGroups?.length ? `<header class="occurrence-authority-header"><span class="occurrence-authority-title"><strong>${escapeHtml(metadata.short)}</strong><small>${escapeHtml(metadata.title)}</small></span><span class="occurrence-authority-count">${hits.toLocaleString()} ${hits === 1 ? "hit" : "hits"} · ${sections.toLocaleString()} ${sections === 1 ? "section" : "sections"}</span></header>` : ""}<div data-occurrence-page-content>${body}</div></section>`;
+        return `<section class="occurrence-authority-group" data-occurrence-authority="${escapeHtml(group.authority)}">${result.authorityGroups?.length ? `<header class="occurrence-authority-header"><span class="occurrence-authority-title"><strong>${escapeHtml(metadata.short)}</strong><small>${escapeHtml(metadata.title)}</small></span><span class="occurrence-authority-count">${matches.toLocaleString()} ${matches === 1 ? "group" : "groups"} · ${hits.toLocaleString()} ${hits === 1 ? "occurrence" : "occurrences"} · ${sections.toLocaleString()} ${sections === 1 ? "section" : "sections"}</span></header>` : ""}<div data-occurrence-page-content>${body}</div></section>`;
       }).join("")}</div>`;
     }
 
@@ -7537,7 +7709,7 @@
       const descriptor = focusedPaneDescriptor(query, { child: true, childAuthority: pane.entry.authority, requireAuthority: true });
       if (!descriptor.ok) return false;
       const opened = descriptor.mode === "reader"
-        ? withFocusedCitationPane(pane, () => applyFocusedPaneNavigation(pane, query, displayQuery, { rawDisplay: options.rawDisplay !== false, explicitOccurrenceTarget: options.explicitOccurrenceTarget }))
+        ? withFocusedCitationPane(pane, () => applyFocusedPaneNavigation(pane, query, displayQuery, { rawDisplay: options.rawDisplay !== false, explicitOccurrenceTarget: options.explicitOccurrenceTarget, historySource: options.historySource }))
         : withFocusedCitationPane(pane, () => applyFocusedPaneCommand(pane, query, descriptor, { rawDisplay: true }));
       return opened;
     }
@@ -7634,7 +7806,7 @@
       const element = document.createElement("article");
       element.className = "focused-citation-pane";
       element.dataset.focusedCitationPane = id;
-      element.innerHTML = `<header class="focused-citation-pane-head"><span class="focused-citation-pane-history" role="group" aria-label="Pane navigation history"><button class="statute-history-button" type="button" data-focused-history="back" aria-label="Go back in this pane" disabled><svg class="reader-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg></button><button class="statute-history-button" type="button" data-focused-history="forward" aria-label="Go forward in this pane" disabled><svg class="reader-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 7 7-7 7M21 12H3"/></svg></button></span><label class="sr-only" for="${id}-search">Search or open a citation in this pane</label><div class="focused-pane-search-field"><input class="focused-citation-pane-search" id="${id}-search" type="search" maxlength="500" autocomplete="off" spellcheck="false" aria-describedby="${id}-status"><div class="focused-citation-pane-citations" role="group" aria-label="Citation formats" hidden></div></div><details class="focused-pane-common" hidden><summary class="statute-nav-depth-handle" aria-label="Choose common matching unit" title="Choose common matching unit"></summary><div class="focused-pane-common-menu"></div></details><button class="focused-citation-pane-remove" type="button" data-focused-citation-remove aria-label="Remove citation">×</button><p class="focused-citation-pane-status" id="${id}-status" role="status" aria-live="polite" hidden></p></header><nav class="statute-navigator" aria-label="Citation navigation" hidden><div class="statute-nav-inner"></div></nav><div class="focused-citation-pane-body"><div class="focused-citation-pane-scroll" tabindex="0"><article class="detail-panel" aria-live="polite"></article></div></div>`;
+      element.innerHTML = `<header class="focused-citation-pane-head"><span class="focused-citation-pane-history" role="group" aria-label="Pane navigation history"><button class="statute-history-button" type="button" data-focused-history="back" aria-label="Go back in this pane" disabled><svg class="reader-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg></button><button class="statute-history-button" type="button" data-focused-history="forward" aria-label="Go forward in this pane" disabled><svg class="reader-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 7 7-7 7M21 12H3"/></svg></button></span><label class="sr-only" for="${id}-search">Search or open a citation in this pane</label><div class="focused-pane-search-field"><input class="focused-citation-pane-search" id="${id}-search" type="search"  autocomplete="off" spellcheck="false" aria-describedby="${id}-status"><div class="focused-citation-pane-citations" role="group" aria-label="Citation formats" hidden></div></div><details class="focused-pane-common" hidden><summary class="statute-nav-depth-handle" aria-label="Choose maximum common matching unit" title="Choose maximum common matching unit"></summary><div class="focused-pane-common-menu"></div></details><button class="focused-citation-pane-remove" type="button" data-focused-citation-remove aria-label="Remove citation">×</button><p class="focused-citation-pane-status" id="${id}-status" role="status" aria-live="polite" hidden></p></header><nav class="statute-navigator" aria-label="Citation navigation" hidden><div class="statute-nav-inner"></div></nav><div class="focused-citation-pane-body"><div class="focused-citation-pane-scroll" tabindex="0"><article class="detail-panel" aria-live="polite"></article></div></div>`;
       const pane = {
         id, index, element, entry, query: entry.text, result: entry.result, record: focusedCitationRecord(entry.result), scope: entry.scope || null, identity: focusedCitationIdentity(entry),
         input: $(".focused-citation-pane-search", element), status: $(".focused-citation-pane-status", element), citationActions: $(".focused-citation-pane-citations", element), remove: $("[data-focused-citation-remove]", element),
@@ -7969,7 +8141,7 @@
       if (!result?.recognized || !record) return false;
       const previousDisplay = pane.entry.text;
       const sourceSnapshot = options.historySource || focusedPaneHistorySnapshot(pane, previousDisplay);
-      if (options.recordHistory !== false) { pane.pendingCommandHistoryRestore = null; pane.scrollSearchRestorePending = false; }
+      if (options.recordHistory !== false) { pane.historyRestoreRevision = (pane.historyRestoreRevision || 0) + 1; pane.pendingCommandHistoryRestore = null; pane.scrollSearchRestorePending = false; pane.restoringReadingPosition = false; }
       clearScrolledSearchLocation(pane);
       pane.occurrenceSession?.cancel?.();
       pane.occurrenceGeneration = (pane.occurrenceGeneration || 0) + 1;
@@ -8013,7 +8185,7 @@
     function applyFocusedPaneCommand(pane, command, descriptor = null, options = {}) {
       const parsed = descriptor || focusedPaneDescriptor(command, { child: true, childAuthority: pane?.entry?.authority, requireAuthority: true });
       if (!pane || !parsed?.ok) return false;
-      if (options.recordHistory !== false) { pane.pendingCommandHistoryRestore = null; pane.scrollSearchRestorePending = false; }
+      if (options.recordHistory !== false) { pane.historyRestoreRevision = (pane.historyRestoreRevision || 0) + 1; pane.pendingCommandHistoryRestore = null; pane.scrollSearchRestorePending = false; pane.restoringReadingPosition = false; }
       clearScrolledSearchLocation(pane);
       if (parsed.mode === "reader") return applyFocusedPaneNavigation(pane, command, command, { ...options, rawDisplay: options.rawDisplay !== false });
       const previousDisplay = pane.entry?.text || pane.query || "";
@@ -8190,7 +8362,8 @@
     }
 
     function parseSearchScope(value) {
-      const input = String(value || "").trim();
+      const raw = String(value || "").trim();
+      const input = globalThis.INA_SEARCH_COMMAND?.normalizeAuthority?.(raw) === "cfr" ? "CFR" : raw;
       if (!input) return { valid: false, message: "Enter a citation or citation range." };
       if (/^(?:u\.?\s*s\.?\s*c\.?|statutes?|statutory)$/i.test(input)) return {
         valid: true, family: "usc", authority: "usc", title: null, label: "U.S. Code",
@@ -8685,7 +8858,7 @@
 
     function resetCitationBanner(element) {
       element.classList.remove("citation-banner-managed", "is-pinned");
-      for (const property of ["transform", "clip-path", "z-index"]) element.style.removeProperty(property);
+      for (const property of ["top", "transform", "clip-path", "z-index"]) element.style.removeProperty(property);
       const view = element.querySelector(".citation-note-view"), text = element.querySelector(".citation-note-text");
       view?.style.removeProperty("height"); view?.style.removeProperty("mask-image"); text?.style.removeProperty("transform");
     }
@@ -8702,7 +8875,7 @@
       citationBannerControllers.delete(root);
       // Focused readers can clone rendered content before they have a controller.
       for (const slot of $$(".citation-banner-slot", root)) {
-        const banner = slot.firstElementChild;
+        const banner = slot.querySelector(".citation-banner-managed");
         if (!banner) { slot.remove(); continue; }
         resetCitationBanner(banner);
         slot.replaceWith(banner);
@@ -8717,11 +8890,19 @@
       const items = records.map((record, index) => {
         const slot = document.createElement("div");
         slot.className = `citation-banner-slot${record.warning ? " status-slot" : ""}${record.warning && records.some(item => !item.warning && !item.association.start.path.length) ? " has-section-notes" : ""}`;
-        record.element.before(slot); slot.append(record.element);
+        const track = document.createElement("div");
+        track.className = "citation-banner-track";
+        record.element.before(slot); slot.append(track); track.append(record.element);
         record.element.classList.add("citation-banner-managed");
         record.element.style.zIndex = String(100 + records.length - index);
-        return { ...record, slot, id: String(index), view: record.element.querySelector(".citation-note-view"), text: record.element.querySelector(".citation-note-text") };
+        return { ...record, slot, track, id: String(index), view: record.element.querySelector(".citation-note-view"), text: record.element.querySelector(".citation-note-text") };
       });
+      const writtenStyles = new WeakMap();
+      const setStyle = (element, property, value) => {
+        let previous = writtenStyles.get(element);
+        if (!previous) { previous = new Map(); writtenStyles.set(element, previous); }
+        if (previous.get(property) !== value) { element.style[property] = value; previous.set(property, value); }
+      };
       const update = () => {
         frame = 0;
         if (!root.isConnected || items.some(item => !item.slot.isConnected)) { destroyCitationBanners(root); return; }
@@ -8735,7 +8916,7 @@
           return { height, compactHeight, textHeight, lineHeight };
         });
         // Reserve full flow height. Collapsing text must not move the citation below it.
-        items.forEach((item, index) => { item.slot.style.height = `${sizes[index].height}px`; });
+        items.forEach((item, index) => { setStyle(item.slot, "height", `${sizes[index].height}px`); });
         const measurements = items.map((item, index) => {
           const parentIds = items.slice(0, index).filter(parent => parent.warning || noteScopeContains(parent.association, { family: item.association?.family, title: item.association?.title, ...item.association?.start })).map(parent => parent.id);
           const bottom = Math.max(...item.boundaryElements.filter(element => element.isConnected).map(element => element.getBoundingClientRect().bottom));
@@ -8746,13 +8927,20 @@
           const position = positions[index];
           item.element.classList.toggle("is-pinned", position.pinned);
           if (item.view && item.text) {
-            item.view.style.height = `${sizes[index].textHeight - position.collapsedBy}px`;
+            setStyle(item.view, "height", `${sizes[index].textHeight - position.collapsedBy}px`);
             const fade = Math.min(sizes[index].lineHeight * .65, position.collapsedBy);
-            item.view.style.maskImage = fade > 0 ? `linear-gradient(to top, transparent, black ${fade}px)` : "none";
+            setStyle(item.view, "maskImage", fade > 0 ? `linear-gradient(to top, transparent, black ${fade}px)` : "none");
           }
-          item.element.style.transform = `translateY(${position.top - position.naturalTop}px)`;
+          // Native sticky positioning follows compositor scrolling. The track
+          // supplies this citation's boundary without moving any reader text.
+          const stop = Math.max(top, ...position.parentIds.map(id => {
+            const parent = positions.find(entry => entry.id === id);
+            return parent ? parent.top + parent.height : top;
+          }));
+          setStyle(item.track, "height", `${Math.max(position.height, position.bottom - position.naturalTop)}px`);
+          setStyle(item.element, "top", `${stop - scrollTopEdge}px`);
           // Hide the departing child behind its parents and the fixed toolbar.
-          item.element.style.clipPath = `inset(${Math.max(0, top - position.top)}px 0 0 0)`;
+          setStyle(item.element, "clipPath", `inset(${Math.max(0, top - position.top)}px 0 0 0)`);
         });
       };
       const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
@@ -8778,6 +8966,7 @@
 
     function renderInlineLegalNotes() {
       if (state.view !== "search") return;
+      reconcileFootnoteLayout(els.detail);
       reconcileStatuteRunInAnnotations();
       const editingCard = activeCitationNoteCard();
       const activeField = editingCard?.contains(document.activeElement) ? document.activeElement : null;
@@ -10124,6 +10313,7 @@
 
     function legalReferenceContextForElement(trigger) {
       if (!trigger) return null;
+      if (trigger.hasAttribute?.("data-footnote-marker")) return footnoteReferenceContext(trigger);
       let path = [];
       try { path = JSON.parse(trigger.dataset.referencePath || "[]"); } catch {}
       const family = trigger.dataset.referenceFamily || "unknown";
@@ -10232,7 +10422,7 @@
         const end = Math.min(part.end, part.start + Math.max(0, budget.remaining));
         budget.remaining -= end - part.start;
         if (end < part.end) budget.truncated = true;
-        const text = linkifyStatutoryText(node[part.field], node[part.field === "text" ? "references" : `${part.field}References`] || [], part.start, end, null, globalThis.INA_SEARCH_OCCURRENCE.statutePartFootnotes(node, part) || [], { ...referenceContext, sourceLayout: node[`${part.field}Layout`] });
+        const text = formatStatutoryRunInText(node[part.field], node.label || "", node[part.field === "text" ? "references" : `${part.field}References`] || [], null, { sourceNode: node, currentPath, parentPath: path, sectionId: "" }, globalThis.INA_SEARCH_OCCURRENCE.statutePartFootnotes(node, part) || [], { ...referenceContext, sourceLayout: node[`${part.field}Layout`] }, part.start, end);
         return index === 0 ? text : `<p>${text}</p>`;
       }).join("");
       return `<div class="inserted-reference-excerpt-unit" data-inserted-excerpt-path="${escapeHtml(JSON.stringify(currentPath))}">${number ? `<strong class="inserted-reference-excerpt-address">${escapeHtml(number)}</strong>` : ""}${heading ? `<strong>${linkifyStatutoryText(heading, node.headingReferences || [], 0, undefined, null, node.headingFootnoteReferences || [], { ...referenceContext, sourceLayout: node.headingLayout, sourcePresentation: node.headingPresentation })}</strong> ` : ""}${content}</div>`;
@@ -10248,15 +10438,22 @@
       let body = "";
       if (selection.kind === "virtual") {
         const input = String(selection.node.text || "");
-        body = selection.segments.map(segment => {
-          if (budget.remaining <= 0) { budget.truncated = true; return ""; }
+        const fragments = [], parents = [];
+        for (const segment of selection.segments) {
+          if (budget.remaining <= 0) { budget.truncated = true; break; }
+          while (parents.length && !(segment.path.length > parents.at(-1).length && parents.at(-1).every((token, index) => token === segment.path[index]))) {
+            fragments.push("</div>"); parents.pop();
+          }
           const end = Math.min(segment.contentEnd, segment.contentStart + Math.max(0, budget.remaining));
           budget.remaining -= end - segment.contentStart;
           if (end < segment.contentEnd) budget.truncated = true;
           const referenceContext = { ...context, path: segment.path, insideInsertedReference: true };
           const text = linkifyStatutoryText(input, selection.node.references || [], segment.contentStart, end, null, globalThis.INA_SEARCH_OCCURRENCE.statutePartFootnotes(selection.node, globalThis.INA_SEARCH_OCCURRENCE.statuteRunInPart(selection.node, segment)), { ...referenceContext, sourceLayout: selection.node.textLayout });
-          return `<div class="inserted-reference-excerpt-unit"><strong class="inserted-reference-excerpt-address">${escapeHtml(segment.address)}</strong>${escapeHtml(segment.prefixText || "")}${text}</div>`;
-        }).join("");
+          fragments.push(`<div class="inserted-reference-excerpt-unit" data-inserted-excerpt-path="${escapeHtml(JSON.stringify(segment.path))}"><strong class="inserted-reference-excerpt-address">${escapeHtml(segment.address)}</strong>${escapeHtml(segment.prefixText || "")}${text}`);
+          parents.push(segment.path);
+        }
+        while (parents.length) { fragments.push("</div>"); parents.pop(); }
+        body = fragments.join("");
       } else {
         const nodes = selection.kind === "section" ? selection.nodes : [selection.node];
         if (selection.kind === "section" && target.section.childTextOffsets) {
@@ -10292,6 +10489,12 @@
 
     function insertedCfrBlockHtml(block, target, blockPath, budget) {
       if (!block || budget.remaining <= 0) return "";
+      if (block.t === "footnote") {
+        const id = cfrFootnoteId(target.section, blockPath, target.footnoteNamespace);
+        if (target.path.length && !target.usedCfrFootnotes?.has(id)) return "";
+        target.renderedCfrFootnotes?.add(id);
+        return cfrExcerptFootnoteHtml(block, id, target);
+      }
       if (block.t === "graphic") {
         const graphicPath = componentTokens(block.u?.[0]?.a || block.a || block.c || "") || [];
         if (target.scopeRanges ? !target.scopeRanges.some(range => range.block === block) : target.path.length && !pathStartsWith(graphicPath, target.path)) return "";
@@ -10315,9 +10518,10 @@
         }).join("")}</tr>`).join("");
         return `<div class="inserted-reference-excerpt-table-wrap"><table>${caption ? `<caption>${linkifyCfrText(caption, (block.captionReferences || []).filter(reference => reference.end <= caption.length), 0, undefined, null, { insideInsertedReference: true })}</caption>` : ""}${rows}</table></div>`;
       }
-      const ranges = target.scopeRanges ? target.scopeRanges.filter(range => range.block === block) : insertedCfrTextRanges(block, target.path);
+      const sourceRanges = target.scopeRanges ? target.scopeRanges.filter(range => range.block === block) : insertedCfrTextRanges(block, target.path);
+      const ranges = target.clipSegment && block.x ? sourceRanges.map(range => ({ ...range, start: Math.max(range.start, target.clipSegment.start), end: Math.min(range.end, target.clipSegment.end) })).filter(range => range.end > range.start) : sourceRanges;
       if (!ranges.length) return "";
-      const context = { ...(cfrDefinitionContext(target.section, target.path) || {}), insideInsertedReference: true };
+      const context = { ...(cfrDefinitionContext(target.section, target.path) || {}), insideInsertedReference: true, footnoteSection: target.section, footnoteNamespace: target.footnoteNamespace, usedCfrFootnotes: target.usedCfrFootnotes, footnoteTextOnly: target.footnoteTextOnly };
       const contents = [];
       for (const range of ranges) {
         if (budget.remaining <= 0) { budget.truncated = true; break; }
@@ -10329,14 +10533,34 @@
       const value = contents.join("");
       if (!value) return "";
       if (block.t === "h") return `<p><strong>${value}</strong></p>`;
-      return `<p>${value}</p>`;
+      return `<div class="inserted-reference-excerpt-unit" data-inserted-excerpt-path="${escapeHtml(JSON.stringify(componentTokens(block.u?.findLast(unit => unit.s <= (ranges[0]?.start || 0))?.a || block.a || block.c || "") || []))}">${value}</div>`;
     }
 
-    function insertedCfrExcerptHtml(target, expanded = false, preview = false) {
+    function cfrExcerptFootnoteHtml(block, id, target) {
+      return `<div id="${escapeHtml(id)}" tabindex="-1" role="note" class="cfr-footnote">${linkifyCfrText(block.x, block.xReferences || [], 0, undefined, null, { insideInsertedReference: true, insideFootnote: true })}${target.footnoteTextOnly ? "" : '<a class="house-footnote-return" href="#" data-house-footnote-return>↩ Return to reference</a>'}</div>`;
+    }
+
+    function insertedCfrExcerptHtml(target, expanded = false, preview = false, footnoteNamespace = "cfr-reference-preview") {
       if (target.path.length) target = { ...target, scopeRanges: globalThis.INASearchCfrHierarchy.scope(target.section, target.path) };
+      target = { ...target, footnoteNamespace, usedCfrFootnotes: new Map(), renderedCfrFootnotes: new Set(), footnoteTextOnly: preview };
       const budget = { remaining: expanded ? Number.MAX_SAFE_INTEGER : 12000, truncated: false };
-      const body = (target.section.blocks || []).map((block, index) => insertedCfrBlockHtml(block, target, [index], budget)).join("");
-      return `<div class="inserted-reference-excerpt" data-inserted-reference-excerpt>${body || `<pre>${escapeHtml(target.text || "")}</pre>`}${budget.truncated ? `<p class="inserted-reference-source-label">${preview ? "Open another viewer pane to read the rest." : "More text is available with Show full."}</p>` : ""}</div>`;
+      const output = [], stack = [];
+      for (const segment of cfrBodySegments(target.section, canonicalPath(target.path))) {
+        const block = target.section.blocks[segment.i];
+        const html = insertedCfrBlockHtml(block, { ...target, clipSegment: block.t === "note" ? null : segment }, [segment.i], budget);
+        if (!html) continue;
+        let shared = 0;
+        while (shared < stack.length && stack[shared].key === segment.groups[shared]?.key) shared++;
+        while (stack.length > shared) { output.push("</div>"); stack.pop(); }
+        for (const group of segment.groups.slice(shared)) {
+          output.push(`<div class="inserted-reference-excerpt-unit" data-cfr-excerpt-scope data-inserted-excerpt-path="${escapeHtml(JSON.stringify(componentTokens(group.path) || []))}">`);
+          stack.push(group);
+        }
+        output.push(html);
+      }
+      while (stack.length) { output.push("</div>"); stack.pop(); }
+      const body = output.join("");
+      return `<div class="inserted-reference-excerpt" data-inserted-reference-excerpt>${body || `<pre>${escapeHtml(target.text || "")}</pre>`}${[...target.usedCfrFootnotes].filter(([id]) => !target.renderedCfrFootnotes.has(id)).map(([id, marker]) => cfrExcerptFootnoteHtml(marker.target, id, target)).join("")}${budget.truncated ? `<p class="inserted-reference-source-label">${preview ? "Open another viewer pane to read the rest." : "More text is available with Show full."}</p>` : ""}</div>`;
     }
 
     function cfrReferencePreviewHtml(section, path = []) {
@@ -10347,7 +10571,7 @@
     function insertedReferenceExcerptHtml(target, expanded = false, footnoteNamespace = "inserted-excerpt") {
       // Insertions can display a section before its normal reader has hydrated its links.
       hydrateLegalReferences(target?.section);
-      return target?.kind === "usc" ? statuteStatusWarning(target.section) + insertedStatuteExcerptHtml(target, expanded, footnoteNamespace) : target?.kind === "cfr" ? insertedCfrExcerptHtml(target, expanded) : "";
+      return target?.kind === "usc" ? statuteStatusWarning(target.section) + insertedStatuteExcerptHtml(target, expanded, footnoteNamespace) : target?.kind === "cfr" ? insertedCfrExcerptHtml(target, expanded, false, footnoteNamespace) : "";
     }
 
     function insertedReferenceCopyIconHtml() {
@@ -10515,6 +10739,7 @@
     function observeInsertedReferenceLayout(root = els.detail) {
       if (!root || insertedReferenceObserverByRoot.has(root) || typeof ResizeObserver !== "function") return;
       const observer = new ResizeObserver(() => {
+        alignInlineFootnotes(root);
         for (const body of $$(".inserted-reference-body:not([data-inserted-body-pending])", root)) {
           const card = body.closest(".inserted-reference-card");
           const overflowing = body.scrollHeight > body.clientHeight + 2;
@@ -10537,6 +10762,7 @@
       insertedReferenceMaterializedKeys.add(key);
       body.innerHTML = insertedReferenceExcerptHtml(target, false, body.id);
       body.removeAttribute("data-inserted-body-pending");
+      reconcileFootnoteLayout(body);
       requestAnimationFrame(() => {
         const overflowing = body.scrollHeight > body.clientHeight + 2;
         body.dataset.overflowing = overflowing ? "true" : "false";
@@ -10572,6 +10798,7 @@
     }
 
     function renderInsertedReferenceGroups(root = els.detail) {
+      clearReferenceDestinationHover();
       const session = state.referenceInsertionSession;
       const api = globalThis.INA_SEARCH_INSERTIONS;
       if (!root || !session || !api) return false;
@@ -10646,6 +10873,7 @@
         observeInsertedReferenceBodies(root);
         observeInsertedReferenceLayout(root);
       });
+      reconcileFootnoteLayout(root);
       if (profile.preferences.persistInlineReferenceInsertions === true) syncReferenceInsertionSessionToProfile(false);
       return true;
     }
@@ -10854,6 +11082,7 @@
       clearTimeout(state.legalReferenceCloseTimer);
       if (!force && state.legalReferenceContext?.pinned) return;
       els.legalReferencePopover.hidden = true;
+      clearReferenceDestinationHover();
       state.legalReferenceContext = null;
     }
 
@@ -10878,7 +11107,7 @@
       closeScopedDefinitionPopover(true);
       clearTimeout(state.legalReferencePreviewTimer);
       clearTimeout(state.legalReferenceCloseTimer);
-      state.legalReferenceContext = { ...context, pinned };
+      state.legalReferenceContext = { ...context, sourceRoot: footnoteScope(trigger), pinned };
       const citationUrl = safeUrl(context.url);
       const setCitationLink = (element, citation) => {
         element.textContent = citation;
@@ -10909,7 +11138,7 @@
         }
       }
       const hasLocalText = context.resolution === "local" && Boolean(context.text);
-      const copyNoun = context.family === "cfr" ? "regulation" : "statute";
+      const copyNoun = context.family === "footnote" ? "footnote" : context.family === "cfr" ? "regulation" : "statute";
       els.legalReferencePopoverTitle.textContent = context.heading || context.citation;
       const copyLabel = legalCopyDescription(`Copy complete ${copyNoun} text`);
       els.copyLegalReferenceTextButton.dataset.legalCopyLabel = `Copy complete ${copyNoun} text`;
@@ -10919,7 +11148,7 @@
       const hasLocalIndex = context.hierarchyTarget?.valid && isHierarchyBrowse(context.hierarchyTarget);
       els.legalReferencePopoverActions.hidden = !hasLocalText && !hasLocalIndex;
       els.copyLegalReferenceTextButton.disabled = !hasLocalText;
-      els.openLegalReferenceFocusedButton.disabled = !hasLocalText && !hasLocalIndex;
+      els.openLegalReferenceFocusedButton.disabled = context.family === "footnote" || (!hasLocalText && !hasLocalIndex);
       updateLegalReferenceInsertButton(state.legalReferenceContext);
       const warning = legalReferenceStatusWarning(context);
       const contents = context.previewHtml || (context.text ? `<pre>${escapeHtml(context.displayText || context.text)}</pre>` : `<p class="legal-reference-popover-message">${escapeHtml(hasLocalIndex ? "Open this citation to browse its table of contents." : context.resolution === "unresolved" ? "No exact target could be determined from the source wording." : "This authority’s text is not included in the offline corpus.")}</p>`);
@@ -10967,13 +11196,56 @@
       return state.focusedCitationMode;
     }
 
+    function referenceClickAction(context) {
+      if (context?.resolution !== "local") return "jump";
+      const kind = context.family === "ina" ? "usc" : context.family;
+      let source = context.insertionRecord?.sourceHost;
+      if (!source) {
+        const card = context.trigger?.closest?.("[data-inserted-reference-key]");
+        source = card ? state.referenceInsertionSession?.get(card.dataset.insertedReferenceKey)?.target : null;
+      }
+      if (!source) {
+        const unit = context.trigger?.closest?.("[data-legal-citation-select]");
+        const sourceKind = unit?.dataset.legalCitationSelect;
+        const section = sourceKind === "cfr" ? cfrSectionIdMap.get(unit.dataset.legalCitationSection)
+          : sourceKind === "usc" ? uscSectionById.get(unit.dataset.legalCitationSection) : null;
+        if (section) source = { kind: sourceKind, title: section.title || 8, section: section.section };
+      }
+      if (!source) {
+        const selected = focusedPaneForElement(context.trigger)?.record || state.selected;
+        if (selected?.item && ["usc", "cfr"].includes(selected.kind)) source = { kind: selected.kind, title: selected.item.title || 8, section: selected.item.section };
+      }
+      const same = source && source.kind === kind && String(source.title || 8) === String(context.title || 8) && String(source.section) === String(context.sectionNumber);
+      const action = profile.preferences[same ? "sameSectionReferenceAction" : "differentSectionReferenceAction"];
+      return ["jump", "split", "insert"].includes(action) ? action : "jump";
+    }
+
+    function handleLegalReferenceClick(trigger) {
+      const context = legalReferenceContextForElement(trigger);
+      const action = referenceClickAction(context);
+      closeLegalReferencePopover(true);
+      if (action === "split" && openLegalReferenceInFocusedCitationMode(context)) return true;
+      const navigate = () => {
+        if (action === "insert" && toggleLegalReferenceInsertion(context)) return true;
+        if (navigateToLocalLegalReference(trigger)) return true;
+        const url = trigger.dataset.referenceUrl || trigger.getAttribute("href");
+        if (url && !url.startsWith("#")) safeOpen(url);
+        return false;
+      };
+      const pane = focusedPaneForElement(trigger);
+      return pane ? withFocusedCitationPane(pane, navigate) : navigate();
+    }
+
     function scheduleLegalReferencePreview(trigger, immediate = false) {
       clearTimeout(state.legalReferencePreviewTimer);
       clearTimeout(state.legalReferenceCloseTimer);
+      showReferenceDestinationHover(trigger);
       state.legalReferencePreviewTimer = setTimeout(() => openLegalReferencePopover(trigger, false), immediate ? 0 : 320);
     }
 
     function scheduleLegalReferenceClose() {
+      clearTimeout(state.legalReferencePreviewTimer);
+      clearReferenceDestinationHover();
       clearTimeout(state.legalReferenceCloseTimer);
       state.legalReferenceCloseTimer = setTimeout(() => closeLegalReferencePopover(false), 140);
     }
@@ -11107,9 +11379,7 @@
         const useHosted = localSource && profile.preferences.useHostedShareLinks !== false;
         const url = useHosted ? new URL("https://inasearch.pages.dev/") : sourceUrl;
         url.search = "";
-        url.hash = "";
-        url.searchParams.set("q", expression);
-        url.searchParams.set("qv", "2");
+        url.hash = globalThis.INASearchStartup.encodeQueryFragment(expression);
         return { href: url.href, local: localSource && !useHosted, query: expression };
       } catch {
         return null;
@@ -12162,6 +12432,7 @@
 
     function renderDetail(record) {
       if (!record) return;
+      closeLegalReferencePopover(true);
       hydrateLegalReferences(record.item);
       if (!["usc", "cfr", "cfr-appendix"].includes(record.kind)) setStatuteNavigationVisible(false);
       const citationResult = record.citationResult || (state.citation?.record?.key === record.key ? state.citation : null);
@@ -12675,6 +12946,7 @@
       const logged = mainLoggedReaderLocation();
       if (!live || logged?.view !== "reader") return null;
       if (state.scrollSearchLocation) return logged;
+      if (logged.restoreReadingPosition) return null;
       const displayedLogged = { ...logged, path: (logged.path || []).slice(0, navigationDepthValue(logged.kind === "cfr" ? "cfr" : "statute")) };
       return sameStatuteHistoryLocation(live, displayedLogged, false) ? null : logged;
     }
@@ -12839,6 +13111,73 @@
       };
     }
 
+    function readerPositionLine(scrollRoot) {
+      if (scrollRoot === window) return statuteReadingLine();
+      const rect = scrollRoot.getBoundingClientRect();
+      return rect.top + Math.max(0, rect.height || scrollRoot.clientHeight || 0) * normalizeReadingOffsetPercent(profile.preferences.pageViewOffsetPercent) / 100;
+    }
+
+    function captureReaderPositionAnchor(pane = null) {
+      const root = pane?.detail || els.detail;
+      const line = readerPositionLine(pane?.scrollRoot || window);
+      const anchors = legalReaderAnchors(root).filter(anchor => !anchor.element.closest(".inline-source-footnote, .cfr-footnote, .house-editorial-footnotes")).map(anchor => ({ ...anchor, id: "", physicalBlockPath: anchor.element.dataset.cfrBlockPath || "" }));
+      for (const element of $$('.inline-source-footnote, .cfr-footnote, .house-editorial-footnotes li, details[id]', root)) {
+        if (element.hidden || !element.getClientRects().length) continue;
+        anchors.push({ element, id: element.id, footnoteMarkerId: element.dataset.houseFootnoteActiveReference || $$('[data-footnote-marker]', root).find(marker => marker.getAttribute("href") === `#${element.id}`)?.id || "" });
+      }
+      const visible = anchors.filter(anchor => anchor.element.getClientRects().length);
+      const anchor = visible.reduce((best, item) => !best || Math.abs(item.element.getBoundingClientRect().top - line) < Math.abs(best.element.getBoundingClientRect().top - line) ? item : best, null);
+      if (!anchor) return null;
+      const { element, ...identity } = anchor;
+      return { ...identity, offset: element.getBoundingClientRect().top - line };
+    }
+
+    function restoreReaderPositionAnchor(snapshot, root, scrollRoot) {
+      const anchor = snapshot?.readingAnchor;
+      if (!anchor) return false;
+      const byId = id => {
+        const elements = $$('[id]', root);
+        const unscoped = value => value.replace(/^focused-citation-\d+-/, "");
+        return elements.find(element => element.id === id) || elements.find(element => unscoped(element.id) === unscoped(id));
+      };
+      let element = anchor.footnoteMarkerId ? footnoteTarget(byId(anchor.footnoteMarkerId)) : null;
+      if (!element && anchor.id) element = byId(anchor.id);
+      if (!element) element = legalReaderAnchors(root).find(item => item.kind === anchor.kind && JSON.stringify(item.path) === JSON.stringify(anchor.path) && (anchor.physicalBlockPath ? item.element.dataset.cfrBlockPath === anchor.physicalBlockPath : JSON.stringify(item.occurrenceBlockPath) === JSON.stringify(anchor.occurrenceBlockPath)))?.element;
+      if (!element?.getClientRects().length) return false;
+      const line = readerPositionLine(scrollRoot);
+      scrollRoot.scrollBy({ top: element.getBoundingClientRect().top - line - anchor.offset, behavior: "instant" });
+      return true;
+    }
+
+    function readerPositionHistorySnapshot(pane = null) {
+      const openNoteIds = $$("details[open][id]", pane?.detail || els.detail).map(note => note.id);
+      const readingAnchor = captureReaderPositionAnchor(pane);
+      if (pane) return pane.entry?.mode === "reader"
+        ? { ...focusedPaneHistorySnapshot(pane, pane.input.value), restoreReadingPosition: true, readingAnchor, footnotesAfterCitation: profile.preferences.footnotesAfterCitation === true, footnoteLayout: footnoteLayoutKey(), scrollLeft: pane.scrollRoot.scrollLeft || 0, openNoteIds } : null;
+      const location = state.statuteNavigationLocation;
+      return location?.view === "reader" ? { ...location, path: [...(location.path || [])], displayQuery: els.search.value,
+        restoreReadingPosition: true, readingAnchor, footnotesAfterCitation: profile.preferences.footnotesAfterCitation === true, footnoteLayout: footnoteLayoutKey(), scrollTop: window.scrollY, scrollLeft: window.scrollX, openNoteIds } : null;
+    }
+
+    function restoreReaderPositionNotes(snapshot, root) {
+      if (!snapshot.openNoteIds?.length) return;
+      const notes = new Map($$("details[id]", root).map(note => [note.id, note]));
+      for (const id of snapshot.openNoteIds) {
+        for (let note = notes.get(id); note && note !== root; note = note.parentElement) if (note.tagName === "DETAILS") note.open = true;
+      }
+      materializeStatuteNotes(root);
+    }
+
+    function preserveReaderPositionHistory(pane = null) {
+      if (!pane) adoptPromotedNavigationHistory();
+      const source = readerPositionHistorySnapshot(pane);
+      if (!source || pane) return source;
+      state.statuteNavigationLocation = source;
+      const current = state.statuteNavigationHistory[state.statuteNavigationHistoryIndex];
+      if (sameStatuteHistoryLocation(current, source, false)) Object.assign(current, source);
+      return source;
+    }
+
     function captureStatuteHistoryPresentation() {
       if (state.suppressNavigationHistory || state.restoringLegalHistory || state.scrollSearchLocation) return;
       const location = state.statuteNavigationLocation;
@@ -12849,7 +13188,7 @@
         Object.assign(current, presentation);
         return;
       }
-      if (!location || location.view !== "reader" || !sameStatuteHistoryLocation(current, location)) return;
+      if (!location || location.restoreReadingPosition || location.view !== "reader" || !sameStatuteHistoryLocation(current, location)) return;
       if (!state.focusedPaneContext) {
         // Scrolling can change the displayed input, but never the logged query.
         if (state.focusedCitationMode || state.mainSearchShowsLive || state.mainSearchDraft || state.query !== location.query) return;
@@ -12939,7 +13278,7 @@
     function pushStatuteHistoryLocation(location) {
       if (!location || (location.view === "reader" ? !location.sectionId : location.view === "search-tree" ? !(location.command || location.query) : !location.nodeId)) return false;
       const current = state.statuteNavigationHistory[state.statuteNavigationHistoryIndex] || null;
-      if (sameStatuteHistoryLocation(current, location, Boolean(state.focusedPaneContext))) { Object.assign(current, location); updateStatuteHistoryButtons(); return false; }
+      if (Boolean(current?.restoreReadingPosition) === Boolean(location.restoreReadingPosition) && (!location.restoreReadingPosition || current.scrollTop === location.scrollTop && current.scrollLeft === location.scrollLeft) && sameStatuteHistoryLocation(current, location, Boolean(state.focusedPaneContext))) { Object.assign(current, location); updateStatuteHistoryButtons(); return false; }
       state.statuteNavigationHistory = state.statuteNavigationHistory.slice(0, state.statuteNavigationHistoryIndex + 1);
       state.statuteNavigationHistory.push(location);
       if (state.statuteNavigationHistory.length > 100) state.statuteNavigationHistory.shift();
@@ -13237,6 +13576,7 @@
     const LEGAL_CITATION_INTERACTIVE_SELECTOR = "a, button, input, textarea, select, summary, [contenteditable], [data-scoped-definition-ids], [data-definition-reference]";
 
     function legalCitationSelectionForElement(element) {
+      if (element?.closest?.(".inline-source-footnote, .cfr-footnote, .house-editorial-footnotes, .legal-reference-preview-footnotes")) return null;
       return element?.closest?.("[data-legal-citation-select]") || null;
     }
 
@@ -13367,8 +13707,7 @@
     function navigateToCfrCitation(query) {
       const citation = parseCitation(query);
       if (citation?.valid && citation.record?.item && !citation.record.item.external) recordExplicitStatuteMove(citation.record.item.id, citation.path || [], "cfr");
-      if (typeof focusedPaneById === "function" && focusedPaneById(state.focusedActivePaneId)) applyNavigationQuery(query, query);
-      else applySearchQuery(query, false);
+      applyNavigationQuery(query, query);
     }
 
     function statuteReadingLine(offsetPercent = profile?.preferences?.pageViewOffsetPercent) {
@@ -13388,7 +13727,25 @@
       return navigatorBottom + (viewportBottom - navigatorBottom) * topOffsetRatio;
     }
 
-    function statuteJumpLine() {
+    function statuteJumpLine(anchor = null) {
+      if (anchor?.matches?.("[data-statute-start], [data-cfr-start]")) return statuteReadingLine(0);
+      // Search hits keep their matching-term alignment rather than framing the
+      // containing citation. Notes and other non-citation anchors do too.
+      if (anchor && !anchor.matches?.("[data-statute-search-match], [data-cfr-search-match]")) {
+        let unit = legalCitationSelectionForElement(anchor);
+        if (unit?.dataset.legalCitationSelect === "cfr") {
+          const subtree = unit.closest(".cfr-subtree");
+          if (subtree?.dataset.legalCitationPath === unit.dataset.legalCitationPath) unit = subtree;
+        }
+        if (unit) {
+          const bounds = unit.getBoundingClientRect();
+          const viewportTop = statuteReadingLine(0), viewportBottom = statuteReadingLine(100);
+          if (bounds.height > 0 && bounds.height <= viewportBottom - viewportTop) {
+            // The scroll anchor may be a line inside the complete citation.
+            return (viewportTop + viewportBottom - bounds.height) / 2 + anchor.getBoundingClientRect().top - bounds.top;
+          }
+        }
+      }
       return statuteReadingLine(profile?.preferences?.pageViewOffsetPercent);
     }
 
@@ -13447,14 +13804,14 @@
       // Stop the previous animation before measuring the new destination.
       // An absolute position cannot accumulate a delta on its old endpoint.
       cancelLegalReaderScroll(root);
-      const delta = anchor.getBoundingClientRect().top - statuteJumpLine();
+      const delta = anchor.getBoundingClientRect().top - statuteJumpLine(anchor);
       const top = root === window ? window.scrollY : root.scrollTop;
       const left = root === window ? window.scrollX : root.scrollLeft;
       const destination = Math.max(0, top + delta);
       if (!instant && !focusedPane && animatedCitationJumpsEnabled()) animateLegalReaderScroll(root, destination, left, () => {
         if (!anchor.isConnected) return;
         // Inline notes or a wrapping header can change layout during the jump.
-        root.scrollTo({ top: Math.max(0, window.scrollY + anchor.getBoundingClientRect().top - statuteJumpLine()), left, behavior: "instant" });
+        root.scrollTo({ top: Math.max(0, window.scrollY + anchor.getBoundingClientRect().top - statuteJumpLine(anchor)), left, behavior: "instant" });
       });
       else root.scrollTo({ top: destination, left, behavior: "instant" });
     }
@@ -13714,6 +14071,8 @@
 
     function restoreMainReaderHistoryLocation(location) {
       cancelMainSearchHistoryEdit();
+      state.pendingMainReaderHistoryRestore = null;
+      cancelLegalReaderScroll(window);
       state.mainSearchDraft = false;
       state.mainSearchShowsLive = false;
       state.mainLivePinned = true;
@@ -13730,6 +14089,11 @@
       } finally {
         state.suppressNavigationHistory = previousSuppression;
       }
+      if (location.restoreReadingPosition) {
+        state.pendingMainReaderHistoryRestore = { location, request: legalReaderScrollRequest() };
+        requestAnimationFrame(consumeMainReaderHistoryRestore);
+        return true;
+      }
       const scrollRequest = legalReaderScrollRequest();
       requestAnimationFrame(() => {
         state.restoringLegalHistory = false;
@@ -13744,6 +14108,28 @@
       return true;
     }
 
+    function consumeMainReaderHistoryRestore() {
+      const pending = state.pendingMainReaderHistoryRestore;
+      if (!pending || legalReaderBusy(els.detail)) return false;
+      state.pendingMainReaderHistoryRestore = null;
+      if (!legalReaderScrollRequestIsCurrent(pending.request) || !sameStatuteHistoryLocation(state.statuteNavigationLocation, pending.location, false)) {
+        state.restoringLegalHistory = false;
+        return false;
+      }
+      cancelLegalReaderScroll(window);
+      restoreReaderPositionNotes(pending.location, els.detail);
+      syncStatuteNavigationOffset();
+      if ((pending.location.footnoteLayout || (pending.location.footnotesAfterCitation === true ? "citation" : "section")) !== footnoteLayoutKey()) {
+        if (!restoreReaderPositionAnchor(pending.location, els.detail, window)) {
+        if (pending.location.kind === "cfr") scrollToRenderedCfrTarget(); else scrollToRenderedStatuteTarget();
+        }
+      } else window.scrollTo({ top: Math.max(0, Number(pending.location.scrollTop) || 0), left: Math.max(0, Number(pending.location.scrollLeft) || 0), behavior: "instant" });
+      state.restoringLegalHistory = false;
+      syncMainReaderToolbar();
+      updateStatuteHistoryButtons();
+      return true;
+    }
+
     function mainHistoryLocationFromSnapshot(snapshot) {
       if (!snapshot) return null;
       if (snapshot.mode === "search-tree") return {
@@ -13754,7 +14140,7 @@
       const record = focusedCitationRecord(result);
       if (record) return { ...normalizedStatuteHistoryLocation(record.item.id, snapshot.targetPath || result.path || [], record.kind === "usc" ? "usc" : "cfr"),
         query: snapshot.query || snapshot.command, displayQuery: snapshot.raw ?? snapshot.command, authority: snapshot.statuteHierarchyAuthority,
-        targetOccurrence: snapshot.targetOccurrence || null };
+        targetOccurrence: snapshot.targetOccurrence || null, restoreReadingPosition: snapshot.restoreReadingPosition === true, readingAnchor: snapshot.readingAnchor || null, footnotesAfterCitation: snapshot.footnotesAfterCitation === true, footnoteLayout: snapshot.footnoteLayout, scrollTop: snapshot.scrollTop || 0, scrollLeft: snapshot.scrollLeft || 0, openNoteIds: snapshot.openNoteIds || [] };
       if (result?.hierarchyNodeId) return { view: "hierarchy", kind: result.type, nodeId: result.hierarchyNodeId,
         query: snapshot.command, expanded: snapshot.hierarchyExpanded || [] };
       return { view: "search-tree", command: snapshot.command, query: snapshot.command, authority: snapshot.authority, scrollTop: snapshot.scrollTop || 0 };
@@ -14040,7 +14426,7 @@
         });
         requestAnimationFrame(() => {
           const pane = focusedPaneById(paneId);
-          if (current()) { if (pane) consumeFocusedPaneHistoryRestore(pane); else consumePromotedHistoryRestore(); }
+          if (current()) { if (pane) consumeFocusedPaneHistoryRestore(pane); else { consumeMainReaderHistoryRestore(); consumePromotedHistoryRestore(); } }
         });
       })().catch(error => { if (current()) { body.removeAttribute("aria-busy"); body.insertAdjacentHTML("beforeend", `<p class="notice danger">${escapeHtml(error.message || String(error))}</p>`); console.error(error); } }).finally(() => { channel?.port1.close(); channel?.port2.close(); });
     }
@@ -14146,21 +14532,322 @@
       return `<details class="statute-supplements"${selected ? " open" : ""}><summary><span>Notes and supplementary material</span><span class="statute-supplements-actions"><button type="button" data-statute-notes-expand="true">Expand all</button><button type="button" data-statute-notes-expand="false">Collapse all</button></span></summary>${extraHtml}${credit}${groups || '<div class="statute-note-empty">Notes — None</div>'}</details>`;
     }
 
+    const cfrFootnoteBindingCache = new WeakMap();
+    function cfrFootnoteBindings(section) {
+      if (!section) return new Map();
+      const cached = cfrFootnoteBindingCache.get(section);
+      if (cached && cached.blocks === section.blocks) return cached.bindings;
+      const bindings = new Map();
+      const visit = (blocks, parent = []) => {
+        blocks.forEach((block, index) => {
+          if (block.blocks) visit(block.blocks, [...parent, index]);
+          if (block.t === "footnote" || !block.r?.length || block.r.map(run => run.x || "").join("") !== block.x) return;
+          // Captured SU markers are associated only with the immediately following
+          // FTNT group. A repeated label elsewhere in the section is a new scope.
+          const notes = new Map();
+          for (let next = index + 1; blocks[next]?.t === "footnote"; next++) {
+            const number = /^(\d+[a-z]?)\s/.exec(blocks[next].x || "")?.[1];
+            if (!number) continue;
+            const entries = notes.get(number) || [];
+            entries.push({ number, target: blocks[next], targetPath: [...parent, next] });
+            notes.set(number, entries);
+          }
+          let offset = 0;
+          const markers = [];
+          for (const run of block.r) {
+            const text = String(run.x || ""), start = offset;
+            offset += text.length;
+            const matches = run.s === "sup" && /^\d+[a-z]?$/.test(text) ? notes.get(text) : null;
+            if (matches?.length === 1) markers.push({ ...matches[0], start, end: offset, blockPath: [...parent, index] });
+          }
+          if (markers.length) bindings.set(block, markers);
+        });
+      };
+      visit(section.blocks || []);
+      cfrFootnoteBindingCache.set(section, { blocks: section.blocks, bindings });
+      return bindings;
+    }
+
+    function cfrFootnoteId(section, path, namespace = "") {
+      return `${namespace ? `${namespace}-` : ""}cfr-footnote-${encodeURIComponent(section?.id || "preview")}-${path.join("-")}`;
+    }
+
+    function footnoteScope(trigger) {
+      return trigger?.closest?.("[data-inserted-reference-excerpt], .detail-content") || (trigger?.closest?.(".legal-reference-popover") ? state.legalReferenceContext?.sourceRoot : null) || els.detail;
+    }
+
+    function footnoteTarget(trigger) {
+      const id = (trigger?.getAttribute?.("href") || "").replace(/^#/, "");
+      if (!id) return null;
+      // Search within the actual rendered source instance, never another pane.
+      return $$('[id]', footnoteScope(trigger)).find(element => element.id === id) || null;
+    }
+
+    function footnoteContainingUnit(marker, scope) {
+      const unit = marker.closest(".statutory-runin-line, .statutory-node, [data-legal-citation-select], .inserted-reference-excerpt-unit, .statute-note, .note-block, .statute-note-group");
+      const excerptScope = unit?.closest?.("[data-cfr-excerpt-scope]");
+      if (excerptScope) return excerptScope;
+      if (unit?.dataset.legalCitationSelect === "cfr") return unit.closest(".cfr-subtree") || unit.closest(".cfr-block") || unit;
+      return unit || scope;
+    }
+
+    function footnotePlacementUnit(marker, scope) {
+      const depth = normalizeReaderDisplayPreferences(profile.preferences).footnoteGroupDepth;
+      if (!depth) return scope;
+      const unit = footnoteContainingUnit(marker, scope);
+      if (unit === scope) return unit;
+      const readPath = element => {
+        try { return JSON.parse(element?.dataset?.legalCitationPath || element?.dataset?.insertedExcerptPath || "null"); } catch { return null; }
+      };
+      const path = readPath(unit);
+      if (!Array.isArray(path) || path.length <= depth) return unit;
+      // Only actual ancestors in this rendered occurrence can own the footnote.
+      // A clipped excerpt cannot borrow an unseen parent or another pane's copy.
+      for (let parent = unit.parentElement; parent && parent !== scope; parent = parent.parentElement) {
+        const candidate = readPath(parent);
+        if (parent.dataset?.legalCitationSection && parent.dataset.legalCitationSection !== unit.dataset?.legalCitationSection) break;
+        if (Array.isArray(candidate) && candidate.length === depth && candidate.every((token, i) => token === path[i])) return parent;
+      }
+      return unit;
+    }
+
+    let inlineFootnoteSequence = 0;
+    const inlineFootnoteSources = new WeakMap();
+    function alignInlineFootnotes(root) {
+      for (const note of $$('[data-inline-footnote]', root)) {
+        const unit = note.footnoteUnit;
+        if (!unit?.isConnected || !unit.getClientRects().length) continue;
+        const style = getComputedStyle(unit);
+        const inset = unit.classList.contains("cfr-subtree") ? parseFloat(getComputedStyle(unit, "::before").left) || 0 : 0;
+        const left = (unit === note.parentElement ? 0 : parseFloat(style.marginLeft) || 0) + inset;
+        const right = unit === note.parentElement ? 0 : parseFloat(style.marginRight) || 0;
+        if (note.style.marginLeft !== `${left}px`) note.style.marginLeft = `${left}px`;
+        if (note.style.marginRight !== `${right}px`) note.style.marginRight = `${right}px`;
+      }
+    }
+
+    let footnoteReferenceHover = [];
+    function clearFootnoteReferenceHover() {
+      for (const marker of footnoteReferenceHover) marker.classList.remove("footnote-reference-hover");
+      footnoteReferenceHover = [];
+    }
+
+    function showFootnoteReferenceHover(note) {
+      clearFootnoteReferenceHover();
+      if (!note) return;
+      footnoteReferenceHover = $$('[data-footnote-marker]', footnoteScope(note)).filter(marker => footnoteTarget(marker) === note);
+      for (const marker of footnoteReferenceHover) marker.classList.add("footnote-reference-hover");
+    }
+
+    function syncFootnoteReferenceHover() {
+      const selector = ".inline-source-footnote, .cfr-footnote, .house-editorial-footnotes li";
+      showFootnoteReferenceHover(document.querySelector(`:is(${selector}):hover`) || document.activeElement?.closest?.(selector));
+    }
+
+    function resetFootnoteLayout(root) {
+      for (const marker of $$('[data-footnote-marker]', root)) {
+        const target = footnoteTarget(marker), source = inlineFootnoteSources.get(target);
+        if (source) { marker.setAttribute("href", `#${source.id}`); source.hidden = false; }
+      }
+      for (const note of $$('[data-inline-footnote]', root)) {
+        const source = inlineFootnoteSources.get(note);
+        if (source) source.hidden = false;
+        note.remove();
+      }
+      for (const footer of $$('.house-editorial-footnotes, .legal-reference-preview-footnotes', root)) footer.hidden = false;
+    }
+
+    function syncGroupedFootnoteOrigins(note, source, markerIds) {
+      if (note.dataset.houseFootnoteActiveReference && !markerIds.has(note.dataset.houseFootnoteActiveReference)) {
+        note.dataset.houseFootnoteActiveReference = markerIds.values().next().value || "";
+      }
+      const list = note.querySelector(".house-footnote-origins");
+      if (!list) return;
+      const links = [...source.querySelectorAll('.house-footnote-origins [data-house-footnote-origin]')]
+        .filter(link => markerIds.has(link.dataset.houseFootnoteOrigin));
+      const contents = [];
+      for (const link of links) {
+        if (contents.length) contents.push(document.createTextNode("; "));
+        contents.push(link.cloneNode(true));
+      }
+      list.replaceChildren(...contents);
+      list.hidden = !links.length;
+    }
+
+    function reconcileFootnoteLayout(root = els.detail) {
+      if (!root) return;
+      clearFootnoteReferenceHover();
+      if (footnoteLayoutKey() === "section") {
+        resetFootnoteLayout(root);
+        // Native CFR notes arrive adjacent to their source paragraph. Place the
+        // original notes at this section/excerpt's end, in marker order.
+        const moved = new Set();
+        for (const marker of $$('[data-footnote-marker]', root)) {
+          if (marker.closest(".legal-reference-popover, .cfr-footnote")) continue;
+          const target = footnoteTarget(marker), scope = footnoteScope(marker);
+          if (target?.classList.contains("cfr-footnote") && !moved.has(target)) { scope.append(target); moved.add(target); }
+        }
+        return;
+      }
+      const groups = new Map(), groupMarkers = new Map();
+      for (const marker of $$('[data-footnote-marker]', root)) {
+        if (marker.closest("[data-inline-footnote], .legal-reference-popover")) continue;
+        const scope = footnoteScope(marker);
+        const current = footnoteTarget(marker);
+        const source = inlineFootnoteSources.get(current) || current;
+        if (!source) continue;
+        const unit = footnotePlacementUnit(marker, scope);
+        if (!unit) continue;
+        let targets = groups.get(unit);
+        if (!targets) { targets = new Map(); groups.set(unit, targets); }
+        let note = targets.get(source);
+        if (!note) {
+          // Reuse a prior pass's instance while a long reader or note hydrates.
+          note = $$('[data-inline-footnote]', unit.parentElement || scope).find(element => inlineFootnoteSources.get(element) === source && element.footnoteUnit === unit);
+          if (!note) {
+            note = document.createElement("span");
+            note.className = "inline-source-footnote";
+            note.dataset.inlineFootnote = "true";
+            note.setAttribute("role", "note");
+            note.tabIndex = -1;
+            note.id = `inline-footnote-${++inlineFootnoteSequence}`;
+            note.innerHTML = source.innerHTML;
+            if (source.dataset.houseFootnoteActiveReference) note.dataset.houseFootnoteActiveReference = source.dataset.houseFootnoteActiveReference;
+            for (const element of $$('[id]', note)) element.removeAttribute("id");
+            for (const origin of $$('[data-house-footnote-return]', note)) origin.remove();
+            if (source.tagName === "LI") {
+              const number = document.createElement("strong");
+              number.textContent = `${source.value || marker.textContent.trim()}. `;
+              note.prepend(number);
+            }
+            note.footnoteUnit = unit;
+            inlineFootnoteSources.set(note, source);
+            if (unit === scope) {
+              const footer = source.closest('.house-editorial-footnotes, .legal-reference-preview-footnotes');
+              if (footer?.parentElement === scope) footer.before(note); else scope.append(note);
+            } else unit.append(note);
+          }
+          targets.set(source, note);
+        }
+        if (!groupMarkers.has(note)) groupMarkers.set(note, new Set());
+        if (marker.id) groupMarkers.get(note).add(marker.id);
+        marker.setAttribute("href", `#${note.id}`);
+        source.hidden = true;
+      }
+      for (const [note, markerIds] of groupMarkers) syncGroupedFootnoteOrigins(note, inlineFootnoteSources.get(note), markerIds);
+      for (const footer of $$('.house-editorial-footnotes, .legal-reference-preview-footnotes', root)) {
+        // Excerpt footers can also own onward source-note disclosures.
+        const rows = $$(':scope > ol > li', footer);
+        if (rows.length && rows.every(row => row.hidden) && !footer.querySelector("details")) footer.hidden = true;
+      }
+      alignInlineFootnotes(root);
+      if (groups.size) observeInsertedReferenceLayout(root);
+    }
+
+    function footnoteReferenceContext(trigger) {
+      const target = footnoteTarget(trigger);
+      if (!target) return null;
+      const copy = target.cloneNode(true);
+      for (const extra of $$('.house-footnote-origins, [data-house-footnote-return]', copy)) extra.remove();
+      for (const element of $$('[id]', copy)) element.removeAttribute("id");
+      const number = trigger.textContent.trim();
+      return { trigger, family: "footnote", resolution: "local", referenceStatus: "current", path: [],
+        citation: `Footnote ${number}`, sourceText: number, heading: `Footnote ${number}`,
+        text: copy.textContent.trim(), previewHtml: `<div class="footnote-reference-preview">${copy.innerHTML}</div>`, url: "" };
+    }
+
+    let referenceDestinationHover = null;
+    function clearReferenceDestinationHover() {
+      referenceDestinationHover?.classList.remove("reference-destination-hover");
+      referenceDestinationHover = null;
+    }
+
+    function referenceTargetVisible(target) {
+      if (!target?.isConnected || target.hidden || !target.getClientRects().length) return false;
+      const rect = target.getBoundingClientRect();
+      let top = Math.max(0, rect.top), left = Math.max(0, rect.left);
+      let bottom = Math.min(window.innerHeight, rect.bottom), right = Math.min(window.innerWidth, rect.right);
+      if (typeof document !== "undefined") {
+        const pane = target.closest?.("[data-focused-citation-pane]");
+        const covers = pane ? pane.querySelectorAll(".focused-citation-pane-head, .statute-navigator") : document.querySelectorAll(".topbar, #statuteNavigator");
+        for (const cover of covers) if (!cover.hidden && cover.getClientRects().length) top = Math.max(top, cover.getBoundingClientRect().bottom);
+      }
+      for (let element = target; element; element = element.parentElement) {
+        const style = getComputedStyle(element);
+        if (element.hidden || style.visibility === "hidden" || style.visibility === "collapse" || style.display === "none") return false;
+        if (element !== target) {
+          const clip = element.getBoundingClientRect();
+          if (/auto|scroll|hidden|clip/.test(style.overflowY)) { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom); }
+          if (/auto|scroll|hidden|clip/.test(style.overflowX)) { left = Math.max(left, clip.left); right = Math.min(right, clip.right); }
+        }
+      }
+      return bottom > top && right > left;
+    }
+
+    function referenceDestinationForTrigger(trigger) {
+      if (trigger.hasAttribute?.("data-footnote-marker")) return footnoteTarget(trigger);
+      if (trigger.dataset.referenceResolution !== "local") return null;
+      const family = trigger.dataset.referenceFamily;
+      const kind = family === "ina" ? "usc" : family;
+      if (!["usc", "cfr"].includes(kind)) return null;
+      const section = kind === "cfr" ? cfrSectionIdMap.get(`${trigger.dataset.referenceTitle}:${trigger.dataset.referenceSection}`) : uscSection(trigger.dataset.referenceTitle || 8, trigger.dataset.referenceSection);
+      if (!section) return null;
+      let path;
+      try { path = JSON.parse(trigger.dataset.referencePath || "[]").map(String); } catch { return null; }
+      const root = footnoteScope(trigger);
+      if (!path.length) {
+        const heading = $$('[data-legal-unit-kind]', root).find(item => item.dataset.legalUnitKind === kind && item.dataset.legalUnitSection === section.id && item.dataset.legalUnitPath === "[]");
+        return heading?.closest('.detail-content') || null;
+      }
+      const candidates = $$('[data-legal-citation-select]', root).filter(element =>
+        element.dataset.legalCitationSelect === kind && element.dataset.legalCitationSection === section.id && element.dataset.legalCitationPath === JSON.stringify(path) &&
+        footnoteScope(element) === root);
+      // The canonical CFR scope owns continuation rows and children. An ancestor
+      // reference must not frame only the nearest arbitrary paragraph row.
+      return candidates.find(element => element.classList.contains("cfr-subtree")) || candidates[0] || null;
+    }
+
+    function showReferenceDestinationHover(trigger) {
+      clearReferenceDestinationHover();
+      const target = referenceDestinationForTrigger(trigger);
+      if (!referenceTargetVisible(target) || target.classList.contains("target") || target.classList.contains("citation-target")) return;
+      referenceDestinationHover = target;
+      target.classList.add("reference-destination-hover");
+    }
+
     const houseFootnoteReturnPositions = new WeakMap();
 
-    function revealStatuteNoteTarget(target, reference = null) {
+    function revealStatuteNoteTarget(target, reference = null, recordHistory = false) {
       if (!target) return;
+      const pane = recordHistory ? state.focusedPaneContext || null : null;
+      const source = recordHistory && profile.preferences.includeSameSectionJumpsInHistory !== false ? preserveReaderPositionHistory(pane) : null;
+      if (source) {
+        clearScrolledSearchLocation(pane);
+        if (!pane) state.mainLivePinned = true;
+      }
       const card = target.closest?.(".inserted-reference-card");
       if (card) card.dataset.footnoteRevealed = "true";
       for (let element = target; element && element !== els.detail; element = element.parentElement) if (element.tagName === "DETAILS") element.open = true;
       materializeStatuteNotes(target);
-      if (reference?.id && target.matches(".house-editorial-footnotes li, .legal-reference-preview-footnotes li")) target.dataset.houseFootnoteActiveReference = reference.id;
+      if (reference?.id && target.matches(".house-editorial-footnotes li, .legal-reference-preview-footnotes li, .inline-source-footnote, .cfr-footnote")) {
+        target.dataset.houseFootnoteActiveReference = reference.id;
+        const original = inlineFootnoteSources.get(target);
+        if (original) {
+          original.dataset.houseFootnoteActiveReference = reference.id;
+          for (const link of $$('[data-house-footnote-return]', original)) { link.dataset.houseFootnoteReturn = reference.id; link.setAttribute("href", `#${reference.id}`); }
+        }
+      }
       if (reference?.id) for (const link of $$('[data-house-footnote-return]', target)) {
         link.dataset.houseFootnoteReturn = reference.id;
         link.setAttribute("href", `#${reference.id}`);
       }
-      scrollStatuteAnchorToReadingLine(target);
+      scrollStatuteAnchorToReadingLine(target, Boolean(source));
       target.focus({ preventScroll: true });
+      if (source) {
+        const destination = readerPositionHistorySnapshot(pane);
+        if (pane) pushFocusedPaneCommandHistory(pane, source, destination);
+        else { pushStatuteHistoryLocation(destination); state.statuteNavigationLocation = destination; }
+      }
     }
 
     function renderStatute(section, citationResult) {
@@ -14224,7 +14911,7 @@
         ${Number(section.title || 8) !== 8 && section.source?.edition ? `<p class="source-banner">U.S. Code ${escapeHtml(section.source.edition)} edition · Current through ${escapeHtml(section.source.currentThrough || "")}</p>` : ""}
         `);
       els.detail.innerHTML = `<div class="detail-content" data-statute-start>${presentationKey}${Number(section.title || 8) === 8 && section.section === "1252c" ? '<div class="source-banner"><span class="hierarchy-status not-in-ina">Not in INA</span> This provision was enacted separately as AEDPA § 439. It has no INA section number; its citation is 8 U.S.C. 1252c.</div>' : ""}
-        <div class="detail-heading-row legal-reader-heading"><div class="detail-heading-citation">${statuteReaderCitationHtml(section, selectedTransferTarget, mapping)}</div><div class="detail-heading-title"><h2 class="detail-title">${linkifyStatutoryText(section.heading || `Section ${section.section}`, section.headingReferences || [], 0, undefined, searchTarget?.kind === "heading" ? searchTarget.match : null, [], headingReferenceContext)}</h2></div><div class="detail-heading-actions">${openButton(officialTextFragment(section.url, citationTargetPath), "Open in House.gov", `${citationBase}${canonicalPath(citationTargetPath)}`)}</div></div>
+        <div class="detail-heading-row legal-reader-heading"><div class="detail-heading-citation">${statuteReaderCitationHtml(section, selectedTransferTarget, mapping)}</div><div class="detail-heading-title"><h2 class="detail-title">${linkifyStatutoryText(section.heading || `Section ${section.section}`, section.headingReferences || [], 0, undefined, searchTarget?.kind === "heading" ? searchTarget.match : null, section.headingFootnoteReferences || [], headingReferenceContext)}</h2></div><div class="detail-heading-actions">${openButton(officialTextFragment(section.url, citationTargetPath), "Open in House.gov", `${citationBase}${canonicalPath(citationTargetPath)}`)}</div></div>
         ${section.preamble && !section.childTextOffsets ? `<p class="statute-preamble">${linkifyStatutoryText(section.preamble, section.preambleReferences || [], 0, undefined, searchTarget?.kind === "preamble" ? searchTarget.match : null, section.preambleFootnoteReferences || [], preambleReferenceContext)}</p>` : ""}
         ${legalAugmentationSlotHtml("usc", Number(section.title || 8), section.section, [], citationBase)}
         <div class="statute-body">${sliced ? "" : section.childTextOffsets ? orderedSectionBody() : (section.body || []).map(node => renderStatutoryNode(node, citationTargetPath, [], 0, searchTarget, citationBase, section.id, baseDefinitionContext)).join("")}</div>
@@ -14364,7 +15051,7 @@
     }
 
     function scrollToRenderedStatuteTarget() {
-      if (state.restoringLegalHistory || state.shareViewPreview || state.copyActionPreview) return;
+      if (state.restoringLegalHistory || state.focusedPaneContext?.restoringReadingPosition || state.shareViewPreview || state.copyActionPreview) return;
       const searchMatch = $("[data-statute-search-match]", els.detail);
       const inlineTarget = $("[data-statute-inline-target]", els.detail);
       const target = $(".statutory-node.target, .statutory-node.search-target", els.detail);
@@ -14373,7 +15060,7 @@
     }
 
     function scrollToRenderedCfrTarget(instant = false) {
-      if (state.restoringLegalHistory || state.shareViewPreview || state.copyActionPreview) return;
+      if (state.restoringLegalHistory || state.focusedPaneContext?.restoringReadingPosition || state.shareViewPreview || state.copyActionPreview) return;
       const searchMatch = $("[data-cfr-search-match], [data-statute-search-match]", els.detail);
       const citationTarget = $(".cfr-unit-wrapper.target, .cfr-block.target", els.detail);
       scrollStatuteAnchorToReadingLine(searchMatch || citationTarget || $("[data-cfr-start]", els.detail), instant);
@@ -14434,7 +15121,7 @@
       const prefix = context?.footnoteNamespace ? `${context.footnoteNamespace}-` : "";
       const referenceId = prefix + houseFootnoteReferenceId(reference);
       if (context?.footnoteOrigins && !context.footnoteOrigins.has(reference.id)) context.footnoteOrigins.set(reference.id, referenceId);
-      return `<sup class="house-footnote-reference"><a id="${escapeHtml(referenceId)}" href="#${escapeHtml(prefix)}house-footnote-${escapeHtml(reference.id)}" data-house-footnote-jump="${escapeHtml(reference.id)}" aria-label="House editorial footnote ${escapeHtml(reference.number)}">${escapeHtml(reference.number)}</a></sup>`;
+      return `<sup class="house-footnote-reference"><a id="${escapeHtml(referenceId)}" href="#${escapeHtml(prefix)}house-footnote-${escapeHtml(reference.id)}" data-house-footnote-jump="${escapeHtml(reference.id)}" data-footnote-marker aria-label="House editorial footnote ${escapeHtml(reference.number)}">${escapeHtml(reference.number)}</a></sup>`;
     }
 
     function coordinatedInaListHtml(group, input, references, searchMatch, footnoteReferences, definitionContext) {
@@ -14754,7 +15441,7 @@
           : `<strong class="inline-address">${escapeHtml(marker.address)}</strong>`;
         const insertionLocator = inlineDefinitionContext?.sourceRecord ? { recordPath: inlineDefinitionContext.sourceRecord.recordPath, kind: "run-in", field: "text", start: contentStart, end: contentEnd } : null;
         const parentDepth = openUnits.at(-1)?.depth;
-        parts.push(`<span class="statutory-runin-line${structuralDuplicate ? " structural-duplicate" : ""}${isInlineTarget ? " citation-target" : ""}" style="--depth:${displayDepth}${parentDepth !== undefined ? `;--runin-parent-depth:${parentDepth}` : ""}"${navigableInline ? ` data-statute-inline-path="${escapeHtml(JSON.stringify(inlinePath))}"${legalCitationSelectionAttributes("usc", legalUnit.sectionId, inlinePath)}` : ""}${isInlineTarget ? " data-statute-inline-target aria-label=\"Citation target\"" : ""}>${address}<span>${content}</span>${navigableInline && definitionContext?.sourceHost ? legalAugmentationSlotHtml("usc", Number(definitionContext.sourceHost.title || 8), definitionContext.sourceHost.section, inlinePath, inlineCitation, "span", insertionLocator) : ""}`);
+        parts.push(`<span class="statutory-runin-line${structuralDuplicate ? " structural-duplicate" : ""}${isInlineTarget ? " citation-target" : ""}" style="--depth:${displayDepth}${parentDepth !== undefined ? `;--runin-parent-depth:${parentDepth}` : ""}"${definitionContext?.insideInsertedReference ? ` data-inserted-excerpt-path="${escapeHtml(JSON.stringify(inlinePath))}"` : ""}${navigableInline ? ` data-statute-inline-path="${escapeHtml(JSON.stringify(inlinePath))}"${legalCitationSelectionAttributes("usc", legalUnit.sectionId, inlinePath)}` : ""}${isInlineTarget ? " data-statute-inline-target aria-label=\"Citation target\"" : ""}>${address}<span>${content}</span>${navigableInline && definitionContext?.sourceHost ? legalAugmentationSlotHtml("usc", Number(definitionContext.sourceHost.title || 8), definitionContext.sourceHost.section, inlinePath, inlineCitation, "span", insertionLocator) : ""}`);
         openUnits.push({ path: inlinePath, depth: displayDepth });
       });
       for (const unit of openUnits) parts.push("</span>");
@@ -14773,16 +15460,17 @@
           const inlinePath = field === "text" ? segments.findLast(segment => reference.offset >= segment.contentStart && reference.offset <= segment.contentEnd && (!Number.isInteger(reference.afterChild) || reference.afterChild === segment.textPart))?.path : null;
           origins.get(reference.id).push({ reference, path: inlinePath || path, citation: canonicalPath(inlinePath || path) || "Section text" });
         }
-        for (const child of node.children || []) collect(child, [...path, ...(child.label ? [child.label] : [])], ["heading", "text"]);
+        for (const child of node.children || []) collect(child, [...path, ...(child.label ? [child.label] : [])], ["heading", "text", "continuation"]);
       };
-      collect(section, [], ["preamble"]);
-      for (const node of section.body || []) collect(node, node.label ? [node.label] : [], ["heading", "text"]);
+      collect(section, [], ["heading", "preamble", "sourceCredit"]);
+      for (const node of section.body || []) collect(node, node.label ? [node.label] : [], ["heading", "text", "continuation"]);
+      for (const note of section.notes || []) collect(note, [], ["heading", "text"]);
       return `<section class="house-editorial-footnotes"><h3>House editorial footnotes</h3><p class="house-editorial-footnotes-intro">${escapeHtml(HOUSE_FOOTNOTE_STATEMENT)}</p><ol>${footnotes.map(footnote => {
         const citations = (origins.get(footnote.id) || []).map(({ reference, path, citation }) => `<a href="#" data-show-citation="${escapeHtml(`${citationBase}${canonicalPath(path)}`)}" data-house-footnote-origin="${escapeHtml(houseFootnoteReferenceId(reference))}">${escapeHtml(citation)}</a>`).join("; ");
         const text = linkifyStatutoryText(footnote.text, footnote.references || [], 0, undefined, searchTarget?.kind === "houseEditorialFootnotes" && searchTarget.footnoteId === footnote.id ? searchTarget.match : null, [], definitionContext);
         const reference = origins.get(footnote.id)?.[0]?.reference;
         const returnId = reference ? houseFootnoteReferenceId(reference) : "";
-        return `<li id="house-footnote-${escapeHtml(footnote.id)}" tabindex="-1" value="${escapeHtml(footnote.number)}"><span class="house-footnote-origins">${citations}</span>${footnote.targetNoteId ? `<a href="#statute-note-${escapeHtml(footnote.targetNoteId)}" data-house-footnote-jump="${escapeHtml(footnote.id)}">${text}</a>` : text}${returnId ? `<a class="house-footnote-return" href="#${escapeHtml(returnId)}" data-house-footnote-return="${escapeHtml(returnId)}">↩ Return to reference</a>` : ""}</li>`;
+        return `<li id="house-footnote-${escapeHtml(footnote.id)}" tabindex="-1" value="${escapeHtml(footnote.number)}"><span class="house-footnote-origins">${citations}</span>${footnote.targetNoteId ? `<a href="#statute-note-${escapeHtml(footnote.targetNoteId)}" data-house-footnote-jump="${escapeHtml(footnote.id)}">${text}</a>` : text}<a class="house-footnote-return" href="#${escapeHtml(returnId)}" data-house-footnote-return="${escapeHtml(returnId)}">↩ Return to reference</a></li>`;
       }).join("")}</ol></section>`;
     }
 
@@ -14880,6 +15568,25 @@
       const from = Math.max(0, start);
       const to = Math.min(text.length, end);
       if (to <= from) return "";
+      const section = definitionContext?.footnoteSection || (definitionContext?.sourceHost?.kind === "cfr" ? cfrSectionIdMap.get(`${definitionContext.sourceHost.title}:${definitionContext.sourceHost.section}`) : null);
+      const bindings = !definitionContext?.skipFootnoteMarkers ? cfrFootnoteBindings(section).get(block) || [] : [];
+      const markers = bindings.filter(marker => marker.start >= from && marker.end <= to);
+      if (markers.length) {
+        let offset = from;
+        const parts = [];
+        const context = { ...definitionContext, skipFootnoteMarkers: true };
+        for (const marker of markers) {
+          parts.push(renderCfrStyledRange(block, offset, marker.start, searchMatch, context));
+          const id = cfrFootnoteId(section, marker.targetPath, definitionContext?.footnoteNamespace || "");
+          definitionContext?.usedCfrFootnotes?.set(id, marker);
+          const referenceId = `${id}-reference-${marker.blockPath.join("-")}-${marker.start}`;
+          if (definitionContext?.referenceTextOnly || definitionContext?.footnoteTextOnly) parts.push(`<sup>${escapeHtml(text.slice(marker.start, marker.end))}</sup>`);
+          else parts.push(`<sup class="house-footnote-reference"><a id="${escapeHtml(referenceId)}" href="#${escapeHtml(id)}" data-house-footnote-jump="${escapeHtml(id)}" data-footnote-marker aria-label="Footnote ${escapeHtml(marker.number)}">${escapeHtml(text.slice(marker.start, marker.end))}</a></sup>`);
+          offset = marker.end;
+        }
+        parts.push(renderCfrStyledRange(block, offset, to, searchMatch, context));
+        return parts.join("");
+      }
       const candidateRuns = block?.r?.length ? block.r : [{ x: text }];
       const runs = candidateRuns.map(run => run.x || "").join("") === text ? candidateRuns : [{ x: text }];
       let offset = 0;
@@ -14895,6 +15602,7 @@
       if (!section) return baseDefinitionContext;
       return {
         ...(baseDefinitionContext || {}),
+        footnoteSection: section,
         path: (path || []).map(String),
         sourceHost: { kind: "cfr", title: Number(section.title), section: String(section.section || section.label || ""), path: (path || []).map(String) },
         sourceRecord: { kind, recordPath: (blockPath || []).map(String), field }
@@ -14980,7 +15688,7 @@
       const contents = renderCfrParagraphContents(block, blockPath, searchHit ? searchTarget.match : null, section, citationBase, baseDefinitionContext, insertionsAllowed ? sourceKind : "", targetPath || "", clip);
       const depth = Math.min(7, Number(block.d || 0) || (componentTokens(displayPath) || []).length);
       const depthAttribute = depth ? ` data-cfr-depth="${depth}"` : "";
-      if (block.t === "footnote") return `<div role="note" class="cfr-footnote cfr-block${classes}"${sourceAttributes}${depthAttribute}${searchHit ? " data-cfr-search-match" : ""}>${contents}</div>`;
+      if (block.t === "footnote") return `<div id="${escapeHtml(cfrFootnoteId(section, blockPath, baseDefinitionContext?.footnoteNamespace || ""))}" tabindex="-1" role="note" class="cfr-footnote cfr-block${classes}"${sourceAttributes}${depthAttribute}${searchHit ? " data-cfr-search-match" : ""}>${contents}<a class="house-footnote-return" href="#" data-house-footnote-return>↩ Return to reference</a></div>`;
       const selectionAttributes = section && displayTokens.length ? legalCitationSelectionAttributes("cfr", section.id, displayTokens) : "";
       return `<div role="paragraph" class="cfr-block${classes}"${sourceAttributes}${block.a ? ` data-cfr-path="${escapeHtml(displayPath)}"` : ""}${selectionAttributes}${depthAttribute}${citationTarget ? ' aria-label="Citation target"' : searchHit ? ' aria-label="Search match"' : ""}${searchHit ? " data-cfr-search-match" : ""}>${contents}</div>`;
     }
@@ -15318,6 +16026,10 @@
       els.scrollSearchDepthSelect.value = String(scrollSearchDepthValue());
       els.scrollSearchDepthSelect.disabled = profile.preferences.scrollUpdatesSearch !== true;
       els.selectionUpdatesSearchToggle.checked = profile.preferences.selectionUpdatesSearch !== false;
+      els.footnoteGroupDepthSelect.value = String(profile.preferences.footnoteGroupDepth);
+      els.sameSectionReferenceActionSelect.value = profile.preferences.sameSectionReferenceAction;
+      els.differentSectionReferenceActionSelect.value = profile.preferences.differentSectionReferenceAction;
+      els.includeSameSectionJumpsInHistoryToggle.checked = profile.preferences.includeSameSectionJumpsInHistory !== false;
       els.pageViewOffsetInput.value = String(normalizeReadingOffsetPercent(profile.preferences.pageViewOffsetPercent));
       els.expandSearchResultsByDefaultToggle.checked = profile.preferences.expandSearchResultsByDefault !== false;
       els.showCfrChapterSubchapterInSearchHierarchyToggle.checked = profile.preferences.showCfrChapterSubchapterInSearchHierarchy === true;
@@ -15605,6 +16317,36 @@
       return true;
     }
 
+    function setFootnoteGroupDepth(depth) {
+      const next = normalizeReaderDisplayPreferences({ ...profile.preferences, footnoteGroupDepth: depth });
+      if (footnoteLayoutKey(next) === footnoteLayoutKey()) return;
+      const anchors = (state.focusedCitationMode ? state.focusedCitationPanes : [null]).map(pane => ({ pane, readingAnchor: captureReaderPositionAnchor(pane) }));
+      Object.assign(profile.preferences, next);
+      els.footnoteGroupDepthSelect.value = String(next.footnoteGroupDepth);
+      closeLegalReferencePopover(true);
+      for (const root of state.focusedCitationMode ? state.focusedCitationPanes.map(pane => pane.detail) : [els.detail]) { resetFootnoteLayout(root); reconcileFootnoteLayout(root); }
+      markProfileChanged();
+      requestAnimationFrame(() => { for (const anchor of anchors) restoreReaderPositionAnchor(anchor, anchor.pane?.detail || els.detail, anchor.pane?.scrollRoot || window); });
+      renderSavingMenu();
+    }
+
+    function setReferenceClickAction(key, value) {
+      if (!["sameSectionReferenceAction", "differentSectionReferenceAction"].includes(key)) return;
+      const next = ["jump", "split", "insert"].includes(value) ? value : "jump";
+      if (profile.preferences[key] === next) return;
+      profile.preferences[key] = next;
+      markProfileChanged();
+      renderSavingMenu();
+    }
+
+    function setIncludeSameSectionJumpsInHistory(value) {
+      const next = value !== false;
+      if (profile.preferences.includeSameSectionJumpsInHistory === next) return;
+      profile.preferences.includeSameSectionJumpsInHistory = next;
+      markProfileChanged();
+      renderSavingMenu();
+    }
+
     function setSelectionUpdatesSearch(value) {
       const next = value !== false;
       if (profile.preferences.selectionUpdatesSearch === next) return;
@@ -15805,7 +16547,7 @@
     }
 
     function setDefaultStartupQuery(value) {
-      const next = String(value || "").trim().slice(0, 500);
+      const next = String(value || "").trim();
       if (next) {
         const citation = parseCitation(next);
         const search = focusedPaneDescriptor(next);
@@ -16677,14 +17419,25 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
     }
 
     function startupSearchQuery(locationLike = window.location, configuredDefault = profile?.preferences?.defaultStartupQuery) {
-      const fallback = String(configuredDefault ?? DEFAULT_STARTUP_QUERY).slice(0, 500);
-      try {
-        const parameters = new URLSearchParams(String(locationLike?.search || ""));
-        if (!parameters.has("q") && (parameters.get("view") === "notes" || /^#\/?notes(?:\b|\/)/i.test(String(locationLike?.hash || "")))) return "in:notes";
-        return parameters.has("q") ? globalThis.INA_SEARCH_COMMAND.migrateQuery(String(parameters.get("q") || "").slice(0, 500), Number(parameters.get("qv")) || 1) : fallback;
-      } catch {
-        return fallback;
+      const decoded = globalThis.INASearchStartup.decodeLocation(locationLike, configuredDefault ?? DEFAULT_STARTUP_QUERY, profile?.queryVersion || 3);
+      return decoded.error ? "" : decoded.query;
+    }
+
+    function applyLocationSearch(event = null) {
+      // Fragment navigation can also emit popstate. An unrelated reader anchor
+      // must not revive an older q parameter during either event.
+      const fragmentEvent = event?.type === "hashchange" || event?.type === "popstate" && Boolean(window.location.hash);
+      const location = fragmentEvent ? { hash: window.location.hash } : window.location;
+      const decoded = globalThis.INASearchStartup.decodeLocation(location);
+      if (!decoded.recognized) return false;
+      if (decoded.error) {
+        els.search.setCustomValidity(decoded.error);
+        els.search.reportValidity();
+        return false;
       }
+      els.search.setCustomValidity("");
+      if (els.search.value !== decoded.query) applySearchQuery(decoded.query, false, true);
+      return true;
     }
 
     function showSearchResults(focusSearch = false) {
@@ -16896,7 +17649,20 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
     function applyNavigationQuery(query, displayQuery = query) {
       if (!finishCitationNoteDraft()) return false;
       const focusedPane = typeof focusedPaneById === "function" ? focusedPaneById(state.focusedActivePaneId) : null;
-      if (focusedPane) return applyFocusedPaneExplicitCommand(focusedPane, query, displayQuery, { closeBlankCompanion: true, rawDisplay: false });
+      if (!focusedPane && state.pendingMainReaderHistoryRestore) {
+        state.pendingMainReaderHistoryRestore = null;
+        state.restoringLegalHistory = false;
+        cancelLegalReaderScroll(window);
+      }
+      let historySource = null;
+      const target = parseCitation(query);
+      const selected = focusedPane ? focusedPane.record : state.selected;
+      const targetKind = target?.record?.kind === "usc" ? "usc" : "cfr";
+      const sourceKind = selected?.kind === "usc" ? "usc" : "cfr";
+      if (profile.preferences.includeSameSectionJumpsInHistory !== false && target?.valid && selected?.item && target.record?.item?.id === selected.item.id && targetKind === sourceKind) {
+        historySource = preserveReaderPositionHistory(focusedPane);
+      }
+      if (focusedPane) return applyFocusedPaneExplicitCommand(focusedPane, query, displayQuery, { closeBlankCompanion: true, rawDisplay: false, historySource });
       const previousDisplay = els.search.value;
       const nextDisplay = formatNavigationCitationLike(previousDisplay, String(displayQuery ?? ""));
       state.navigationQueryInProgress = true;
@@ -16916,6 +17682,7 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       endCopyActionPreview(true);
       endShareViewPreview(true);
       captureStatuteHistoryPresentation();
+      if (!state.restoringLegalHistory) state.pendingMainReaderHistoryRestore = null;
       const suppliedQuery = String(query || "");
       clearScrolledSearchLocation();
       cancelMainSearchHistoryEdit();
@@ -16927,7 +17694,7 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       const commandScan = globalThis.INA_SEARCH_COMMAND?.scanCommandSegments?.(suppliedQuery);
       const tagged = null;
       const mainQuery = tagged ? tagged.query : suppliedQuery;
-      els.search.value = preserveFormatting ? mainQuery.slice(0, 500) : mainQuery.trim();
+      els.search.value = preserveFormatting ? mainQuery : mainQuery.trim();
       if (tagged) activateSearchScope(tagged.scope, false, tagged.mode);
       else deactivateSearchScope(false);
       updateSearchSuggestionVisibility();
@@ -17028,6 +17795,10 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
     }
 
     function invalidateMainSearchWork() {
+      if (state.pendingMainReaderHistoryRestore) {
+        state.pendingMainReaderHistoryRestore = null;
+        state.restoringLegalHistory = false;
+      }
       invalidatePaneSearchWork(state.mainOccurrencePane);
       state.focusedCitationPanes.forEach(invalidatePaneSearchWork);
       const job = legalReaderJobs.get(els.detail);
@@ -17057,6 +17828,10 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       on(els.scrollUpdatesSearchToggle, "change", () => setScrollUpdatesSearch(els.scrollUpdatesSearchToggle.checked));
       on(els.scrollSearchDepthSelect, "change", () => setScrollSearchDepth(els.scrollSearchDepthSelect.value));
       on(els.selectionUpdatesSearchToggle, "change", () => setSelectionUpdatesSearch(els.selectionUpdatesSearchToggle.checked));
+      on(els.footnoteGroupDepthSelect, "change", () => setFootnoteGroupDepth(els.footnoteGroupDepthSelect.value));
+      on(els.sameSectionReferenceActionSelect, "change", () => setReferenceClickAction("sameSectionReferenceAction", els.sameSectionReferenceActionSelect.value));
+      on(els.differentSectionReferenceActionSelect, "change", () => setReferenceClickAction("differentSectionReferenceAction", els.differentSectionReferenceActionSelect.value));
+      on(els.includeSameSectionJumpsInHistoryToggle, "change", () => setIncludeSameSectionJumpsInHistory(els.includeSameSectionJumpsInHistoryToggle.checked));
       on(els.pageViewOffsetInput, "change", () => setReadingOffsetPreference("pageViewOffsetPercent", els.pageViewOffsetInput.value));
       on(els.syncCfrCommonDepthFromStatuteToggle, "change", () => setSyncCfrCommonDepthFromStatute(els.syncCfrCommonDepthFromStatuteToggle.checked));
       on(els.expandSearchResultsByDefaultToggle, "change", () => setExpandSearchResultsByDefault(els.expandSearchResultsByDefaultToggle.checked));
@@ -17370,6 +18145,12 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         if (artifactDelete) { event.preventDefault(); event.stopPropagation(); if (deleteNoteById(artifactDelete.dataset.artifactDelete)) applySearchQuery("in:notes", false, true); return; }
         const pageButton = event.target.closest("[data-occurrence-page]");
         if (pageButton) { event.preventDefault(); event.stopPropagation(); await showOccurrencePage(pane, pageButton); return; }
+        const groupOpen = event.target.closest("[data-occurrence-group-open]");
+        if (groupOpen) {
+          event.preventDefault(); event.stopPropagation();
+          applyFocusedPaneExplicitCommand(pane, groupOpen.dataset.occurrenceGroupOpen, groupOpen.dataset.occurrenceGroupOpen);
+          return;
+        }
         const occurrenceRow = event.target.closest("[data-occurrence-row]");
         if (occurrenceRow) {
           selectOccurrenceRow(pane, occurrenceRow);
@@ -17437,6 +18218,12 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         if (artifactDelete) { event.preventDefault(); event.stopPropagation(); if (deleteNoteById(artifactDelete.dataset.artifactDelete)) applySearchQuery("in:notes", false, true); return; }
         const pageButton = event.target.closest("[data-occurrence-page]");
         if (pageButton) { event.preventDefault(); event.stopPropagation(); await showOccurrencePage(state.mainOccurrencePane, pageButton); return; }
+        const groupOpen = event.target.closest("[data-occurrence-group-open]");
+        if (groupOpen) {
+          event.preventDefault(); event.stopPropagation();
+          openMainOccurrenceSection(state.mainOccurrencePane, { readerCommand: groupOpen.dataset.occurrenceGroupOpen });
+          return;
+        }
         const rowButton = event.target.closest("[data-occurrence-row]");
         if (rowButton) {
           selectOccurrenceRow(state.mainOccurrencePane, rowButton);
@@ -17503,7 +18290,10 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)
           && !event.target.closest("input, textarea, select, button, summary, [contenteditable]")) releaseMainLiveLocation();
       });
+      document.addEventListener("scroll", () => { clearReferenceDestinationHover(); syncFootnoteReferenceHover(); }, true);
       window.addEventListener("resize", () => {
+        clearReferenceDestinationHover();
+        clearFootnoteReferenceHover();
         endCopyActionPreview(true);
         endShareViewPreview(true);
         const mainAnchor = state.mainReadingAnchor;
@@ -17561,7 +18351,7 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         event.preventDefault();
         if (tool.dataset.legalReferenceTool === "copy-text") {
           const copied = await copyLegalText(legalTextForCopy(state.legalReferenceContext));
-          const noun = state.legalReferenceContext?.family === "cfr" ? "regulation" : "statute";
+          const noun = state.legalReferenceContext?.family === "footnote" ? "footnote" : state.legalReferenceContext?.family === "cfr" ? "regulation" : "statute";
           toast(copied ? `${noun[0].toUpperCase()}${noun.slice(1)} copied.` : `The ${noun} could not be copied.`);
         } else if (tool.dataset.legalReferenceTool === "focused-view") {
           if (!openLegalReferenceInFocusedCitationMode(state.legalReferenceContext)) toast("The citation could not be opened in the multi-citation viewer.");
@@ -17627,6 +18417,7 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         if (document.hidden && state.profileChanged) queueProfileWrite();
       });
       document.addEventListener("click", event => {
+        let clickedReference = null;
         const handleReaderClick = () => {
         const insertedCopyCitation = event.target.closest("[data-inserted-copy-citation]");
         if (insertedCopyCitation) { event.preventDefault(); void copyLegalText(insertedCopyCitation.dataset.insertedCopyCitation).then(copied => toast(copied ? "Citation copied." : "The citation could not be copied.")); return; }
@@ -17705,11 +18496,9 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         if (event.target.closest("#legalReferencePopoverClose")) { event.preventDefault(); closeLegalReferencePopover(true); return; }
         const legalReference = event.target.closest("[data-legal-reference]");
         if (legalReference) {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
-          closeLegalReferencePopover(false);
-          if (navigateToLocalLegalReference(legalReference)) return;
-          const url = legalReference.dataset.referenceUrl || legalReference.getAttribute("href");
-          if (url && !url.startsWith("#")) safeOpen(url);
+          clickedReference = legalReference;
           return;
         }
         const notesExpansion = event.target.closest("[data-statute-notes-expand]");
@@ -17725,18 +18514,21 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         const footnoteJump = event.target.closest("[data-house-footnote-jump]");
         if (footnoteJump) {
           event.preventDefault();
-          if (footnoteJump.id) {
+          const previewOrigin = footnoteJump.closest(".footnote-reference-preview") && state.legalReferenceContext?.family === "footnote" ? state.legalReferenceContext.trigger : null;
+          closeLegalReferencePopover(true);
+          const departureMarker = footnoteJump.id ? footnoteJump : previewOrigin;
+          if (departureMarker?.id) {
             const root = legalReaderScrollRequest().root;
             cancelLegalReaderScroll(root);
-            houseFootnoteReturnPositions.set(footnoteJump, {
-              root, top: root === window ? window.scrollY : root.scrollTop,
+            houseFootnoteReturnPositions.set(departureMarker, {
+              root, readingAnchor: captureReaderPositionAnchor(state.focusedPaneContext || null), footnotesAfterCitation: profile.preferences.footnotesAfterCitation === true, footnoteLayout: footnoteLayoutKey(), top: root === window ? window.scrollY : root.scrollTop,
               left: root === window ? window.scrollX : root.scrollLeft
             });
           }
           const target = document.getElementById((footnoteJump.getAttribute("href") || "").replace(/^#/, "")) || document.getElementById(`house-footnote-${footnoteJump.dataset.houseFootnoteJump}`);
-          const entry = footnoteJump.closest("li");
-          const reference = footnoteJump.id ? footnoteJump : document.getElementById(entry?.dataset.houseFootnoteActiveReference || entry?.querySelector("[data-house-footnote-origin]")?.dataset.houseFootnoteOrigin || "");
-          revealStatuteNoteTarget(target, reference);
+          const entry = footnoteJump.closest("li, .inline-source-footnote, .cfr-footnote");
+          const reference = departureMarker || document.getElementById(entry?.dataset.houseFootnoteActiveReference || entry?.querySelector("[data-house-footnote-origin]")?.dataset.houseFootnoteOrigin || "");
+          revealStatuteNoteTarget(target, reference, true);
           return;
         }
         const footnoteReturn = event.target.closest("[data-house-footnote-return]");
@@ -17744,11 +18536,12 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
           event.preventDefault();
           const target = document.getElementById((footnoteReturn.getAttribute("href") || "").replace(/^#/, ""));
           const position = target && houseFootnoteReturnPositions.get(target);
-          if (position && (position.root === window || position.root.isConnected)) {
+          if (position && (position.footnoteLayout || (position.footnotesAfterCitation === true ? "citation" : "section")) === footnoteLayoutKey() && (position.root === window || position.root.isConnected)) {
             cancelLegalReaderScroll(position.root);
             position.root.scrollTo({ top: position.top, left: position.left, behavior: "instant" });
             target.focus({ preventScroll: true });
-          } else revealStatuteNoteTarget(target);
+          } else if (position && restoreReaderPositionAnchor(position, els.detail, position.root)) target?.focus({ preventScroll: true });
+          else revealStatuteNoteTarget(target);
           return;
         }
         const citationSelection = legalCitationSelectionForElement(event.target);
@@ -17781,11 +18574,16 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         if (openDefinitionCatalog) openDefinitions(openDefinitionCatalog.dataset.openDefinitions || "");
         const edit = event.target.closest("[data-edit-note]"); if (edit) editNote(edit.dataset.editNote);
         };
-        const pane = focusedPaneForElement(event.target);
-        return pane ? withFocusedCitationPane(pane, handleReaderClick) : handleReaderClick();
+        const pane = focusedPaneForElement(event.target) || (event.target.closest?.("#legalReferencePopover") ? focusedPaneForElement(state.legalReferenceContext?.trigger) : null);
+        pane ? withFocusedCitationPane(pane, handleReaderClick) : handleReaderClick();
+        // Preserve highlight/note/definition click priority, but dispatch only
+        // after leaving the source pane: Split replaces the whole workspace.
+        if (clickedReference) handleLegalReferenceClick(clickedReference);
       });
       document.addEventListener("mouseover", event => {
         const handleReaderMouseover = () => {
+        const footnote = event.target.closest?.(".inline-source-footnote, .cfr-footnote, .house-editorial-footnotes li");
+        if (footnote && !footnote.contains(event.relatedTarget)) syncFootnoteReferenceHover();
         if (event.target.closest?.(".main-reader-actions")) syncMainReaderActionTarget();
         else if (!(event.buttons & 1)) setLegalCitationHover(legalCitationSelectionForElement(event.target));
         const definedTerm = event.target.closest?.("[data-scoped-definition-ids]");
@@ -17793,7 +18591,7 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         if (event.target.closest?.("#scopedDefinitionPopover")) clearTimeout(state.scopedDefinitionCloseTimer);
         const noteReference = event.target.closest?.("[data-note-reference]");
         if (noteReference) prepareNoteReferenceTrigger(noteReference);
-        const reference = event.target.closest?.("[data-legal-reference]");
+        const reference = event.target.closest?.("[data-legal-reference], [data-footnote-marker]");
         if (reference && !reference.contains(event.relatedTarget)) scheduleLegalReferencePreview(reference, false);
         if (event.target.closest?.("#legalReferencePopover")) clearTimeout(state.legalReferenceCloseTimer);
         };
@@ -17802,12 +18600,14 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       });
       document.addEventListener("mouseout", event => {
         const handleReaderMouseout = () => {
+        const footnote = event.target.closest?.(".inline-source-footnote, .cfr-footnote, .house-editorial-footnotes li");
+        if (footnote && !footnote.contains(event.relatedTarget)) syncFootnoteReferenceHover();
         if (event.relatedTarget?.closest?.(".main-reader-actions")) syncMainReaderActionTarget();
         else if (!(event.buttons & 1)) setLegalCitationHover(legalCitationSelectionForElement(event.relatedTarget));
         const definedTerm = event.target.closest?.("[data-scoped-definition-ids]");
         if (definedTerm && !definedTerm.contains(event.relatedTarget) && !els.scopedDefinitionPopover.contains(event.relatedTarget)) scheduleScopedDefinitionClose();
         if (event.target.closest?.("#scopedDefinitionPopover") && !els.scopedDefinitionPopover.contains(event.relatedTarget)) scheduleScopedDefinitionClose();
-        const reference = event.target.closest?.("[data-legal-reference]");
+        const reference = event.target.closest?.("[data-legal-reference], [data-footnote-marker]");
         if (reference && !reference.contains(event.relatedTarget) && !els.legalReferencePopover.contains(event.relatedTarget)) scheduleLegalReferenceClose();
         if (event.target.closest?.("#legalReferencePopover") && !els.legalReferencePopover.contains(event.relatedTarget)) scheduleLegalReferenceClose();
         };
@@ -17816,13 +18616,15 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       });
       document.addEventListener("focusin", event => {
         const handleReaderFocusin = () => {
+        const footnote = event.target.closest?.(".inline-source-footnote, .cfr-footnote, .house-editorial-footnotes li");
+        if (footnote) syncFootnoteReferenceHover();
         const sharingHelp = event.target.closest?.("[data-note-sharing-help]");
         if (sharingHelp?.matches(":focus-visible")) showNoteSharingHelp(sharingHelp);
         const definedTerm = event.target.closest?.("[data-scoped-definition-ids]");
         if (definedTerm) scheduleScopedDefinitionPreview(definedTerm, true);
         const noteReference = event.target.closest?.("[data-note-reference]");
         if (noteReference) prepareNoteReferenceTrigger(noteReference);
-        const reference = event.target.closest?.("[data-legal-reference]");
+        const reference = event.target.closest?.("[data-legal-reference], [data-footnote-marker]");
         if (reference) scheduleLegalReferencePreview(reference, true);
         };
         const pane = focusedPaneForElement(event.target);
@@ -17830,10 +18632,12 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       });
       document.addEventListener("focusout", event => {
         const handleReaderFocusout = () => {
+        const footnote = event.target.closest?.(".inline-source-footnote, .cfr-footnote, .house-editorial-footnotes li");
+        if (footnote && !footnote.contains(event.relatedTarget)) syncFootnoteReferenceHover();
         const card = event.target.closest?.(".citation-note.is-editing");
         if (card && !state.notePointerDown && event.relatedTarget && !card.contains(event.relatedTarget)) finishCitationNoteDraft();
         if (event.target.closest?.("[data-scoped-definition-ids], #scopedDefinitionPopover") && !event.relatedTarget?.closest?.("[data-scoped-definition-ids], #scopedDefinitionPopover")) scheduleScopedDefinitionClose();
-        if (event.target.closest?.("[data-legal-reference], #legalReferencePopover") && !event.relatedTarget?.closest?.("[data-legal-reference], #legalReferencePopover")) scheduleLegalReferenceClose();
+        if (event.target.closest?.("[data-legal-reference], [data-footnote-marker], #legalReferencePopover") && !event.relatedTarget?.closest?.("[data-legal-reference], [data-footnote-marker], #legalReferencePopover")) scheduleLegalReferenceClose();
         };
         const pane = focusedPaneForElement(event.target);
         return pane ? withFocusedCitationPane(pane, handleReaderFocusout) : handleReaderFocusout();
@@ -18103,6 +18907,8 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         state.topbarResizeObserver.observe($(".topbar"));
         state.topbarResizeObserver.observe(els.profileSetupNotice);
       }
+      window.addEventListener("hashchange", applyLocationSearch);
+      window.addEventListener("popstate", applyLocationSearch);
       const startupQuery = window.INA_SEARCH_RESTORE_OPENING_QUERY ?? startupSearchQuery();
       delete window.INA_SEARCH_RESTORE_OPENING_QUERY;
       const cancelEarlyReader = () => { invalidateMainSearchWork(); cancelLegalReaderScroll(); };
@@ -18114,6 +18920,7 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       if (window.INA_SEARCH_OPENING_REQUIRES_FULL_CORPUS) await window.INA_SEARCH_CORPUS_COMPLETE.catch(() => {});
       if (startupQuery) applySearchQuery(startupQuery, false, true);
       else openClearedSearchHierarchy();
+      if (globalThis.INASearchStartup.decodeLocation(window.location).error) applyLocationSearch();
       window.INA_SEARCH_OPENING_VIEW_RENDERED = true;
       els.searchWorkspace.classList.remove("boot-workspace");
       els.resultList.removeAttribute("aria-busy");

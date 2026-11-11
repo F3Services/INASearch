@@ -15,6 +15,7 @@ function runtime(template, corpus) {
   const allUscSections = [...(corpus.title8?.sections || []), ...(corpus.referencedUsc?.titles || []).flatMap(title => title.sections || [])];
   const scope = {
     INA_SEARCH_OCCURRENCE: require('../src/INASearch-Occurrence'),
+    cfrFootnoteBindingCache: new WeakMap(), cfrSectionIdMap: new Map([...(corpus.cfr?.sections || []), ...(corpus.cfr?.appendices || [])].map(section => [section.id,section])),
     corpus, allUscSections, uscSectionById: new Map(allUscSections.map(section => [section.id, section])),
     INASearchStatuteStatus: statuteStatus,
     state: { statuteHierarchyAuthority: 'ina' },
@@ -35,6 +36,7 @@ function runtime(template, corpus) {
   if (template.includes('function cfrWrittenInaCitation(')) vm.runInContext(functionSource(template, 'cfrWrittenInaCitation'), scope);
   for (const name of ['expandPackedHouseHref','hydrateLegalReferences']) if (template.includes(`function ${name}(`)) vm.runInContext(functionSource(template, name), scope);
   if (template.includes('function cfrHeadingDisplayText(')) vm.runInContext(functionSource(template, 'cfrHeadingDisplayText'), scope);
+  for (const name of ['cfrFootnoteBindings', 'cfrFootnoteId', 'cfrExcerptFootnoteHtml', 'cfrBodySegments', 'sameBlockPath', 'formatStatutoryRunInText', 'structuralStatutePathExists', 'resolvedRunInStatutePath', 'indexedStatutePathExists']) if (template.includes(`function ${name}(`)) vm.runInContext(functionSource(template, name), scope);
   if (template.includes('function renderCfrStyledRange(')) vm.runInContext(functionSource(template, 'renderCfrStyledRange'), scope);
   if (template.includes('function linkifyCfrText(')) vm.runInContext(functionSource(template, 'linkifyCfrText'), scope);
   for (const name of ['uscSection', 'uscMapping', 'uscBase', 'normCitationPart', 'statuteStatus', 'transferSourceKey', 'transferTargetForSource', 'transferTargetLabel', 'houseSectionUrl', 'transferTargetUrl', 'legalReferenceDisposition', 'renderSearchHighlightedText', 'legalReferenceCitation', 'statutoryReferenceCrosswalk', 'inUnfinishedStatutoryList', 'coordinatedStatutoryInaLists', 'statutoryHierarchyInaPresentation', 'statutoryLinkUsesConvertibleUscWording', 'statutoryLinkInaCitation', 'legalReferenceSourceDiscrepancy', 'legalReferenceHtml', 'houseFootnoteReferenceHtml', 'coordinatedInaListHtml', 'linkifyStatutoryText']) {

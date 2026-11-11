@@ -80,7 +80,7 @@ assert.deepEqual(Array.from(textNodes(host)), [ownText, nonNavigableText], "ance
 const renderEmptyPane = vm.runInNewContext(`(${functionSource(template, "renderInlineLegalNotes")})`, {
   state: { view: "search" }, profile: { notes: [] }, els: { detail: { querySelector: () => null } },
   document: { activeElement: null }, $: (selector, root) => root.querySelector(selector), $$: () => [],
-  reconcileStatuteRunInAnnotations() {}, activeCitationNoteCard: () => null,
+  reconcileFootnoteLayout() {}, reconcileStatuteRunInAnnotations() {}, activeCitationNoteCard: () => null,
   captureCitationNoteDraft() {}, destroyCitationBanners() {}, installCitationBanners() {}, renderUserHighlights() {}
 });
 assert.doesNotThrow(() => renderEmptyPane(), "shared-note refresh must support search and hierarchy panes");

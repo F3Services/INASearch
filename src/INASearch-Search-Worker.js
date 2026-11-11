@@ -148,6 +148,8 @@
       sections: result.sections || [],
       hierarchy: result.hierarchy || [],
       totalOccurrences: Number(result.totalOccurrences || 0),
+      totalGroups: Number(result.totalGroups || 0),
+      grouped: Boolean(result.grouped),
       stats: result.stats || null,
     };
   }

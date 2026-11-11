@@ -24,6 +24,9 @@ const { enumerateInlineReferences, summarize: summarizeInlineReferenceInventory 
 const { CHAPTER_DISPOSITIONS, applyStatuteStatusMetadata } = require("./statute-status");
 const { FORMAT: CORPUS_PACKING_FORMAT, packCorpusForDelivery, hydratePackedCorpus } = require("../src/INASearch-Corpus-Packing");
 const searchCommandRuntime = require("../src/INASearch-Command");
+const startupRuntimeContext = { URLSearchParams, INA_SEARCH_COMMAND: searchCommandRuntime };
+vm.runInNewContext(fs.readFileSync(require.resolve("../src/INASearch-Startup.js"), "utf8"), startupRuntimeContext);
+const startupRuntime = startupRuntimeContext.INASearchStartup;
 
 const root = path.resolve(__dirname, "..");
 const annotations = require(path.join(root, "src", "INASearch-Annotations"));
@@ -458,9 +461,10 @@ function compactCitationPathFunctions(source, context = {}) {
   const start = source.indexOf("    const compactStatutePathIndexes = new Map();");
   const end = source.indexOf("\n\n    function structuredCloneSafe(", start);
   assert(start >= 0 && end > start, "Could not extract the compact citation-path resolver.");
-  const declarations = source.slice(start, end);
-  return vm.runInNewContext(`${declarations}\n({ commonCompactCandidatePrefixLength, romanNumeralValue, statutePathDescriptor, compactStatutePathIndex, romanCaseMatches, compareCompactCitationPaths, citationAmbiguityRange, citationWithStatuteInterpretation, resolveIndexedCompactStatutePath })`, {
+  const declarations = source.slice(start, end) + "\n" + require("./test-function-source")(source, "compactCfrPathIndex");
+  return vm.runInNewContext(`${declarations}\n({ compactCfrPathIndex, commonCompactCandidatePrefixLength, romanNumeralValue, statutePathDescriptor, compactStatutePathIndex, romanCaseMatches, compareCompactCitationPaths, citationAmbiguityRange, citationWithStatuteInterpretation, resolveIndexedCompactStatutePath })`, {
     INA_SEARCH_COMMAND: searchCommandRuntime,
+    INASearchCfrHierarchy: require("../src/INASearch-CFR-Hierarchy"),
     Array,
     Map,
     Math,
@@ -528,6 +532,8 @@ async function main() {
     ["test-insertions.js", "Inserted-reference state tests passed."],
     ["test-copy-format.js", "PASS explicit copy formatting"],
     ["test-share-links.js", "# fail 0"],
+    ["test-search-expression-integration.js", "# fail 0"],
+    ["test-search-expression.js", "PASS nested expression semantics"],
     ["test-legal-print.js", "PASS legal printing"],
     ["test-reader-citations.js", "PASS reader print target"],
     ["test-reader-action-binding.js", "PASS reader action binding"],
@@ -552,6 +558,8 @@ async function main() {
     ["test-cfr-xml.js", "# fail 0"],
     ["test-cfr-reconciled-fixtures.js", "PASS CFR captured-source reconciliation"],
     ["test-full-reset.js", "# fail 0"],
+    ["test-reader-display-options.js", "PASS reader display options"],
+    ["test-footnote-layout.js", "Footnote layout, structural bindings, and reference visibility checks passed."],
     ["test-statute-notes.js", "Statute note navigation checks passed."],
     ["test-navigation-title-case.js", "Navigation title-case tests passed."]
   ]) {
@@ -2728,7 +2736,7 @@ async function main() {
   assert.strictEqual(incrementalInScopeTopLevelOpens, 0, "Typing in: still resets the search to the top-level statute hierarchy.");
   assert.strictEqual(incrementalInScopeResultViews, 1, "Typing in: does not retain the active search-scope editor.");
   assert(incrementalInScopeElements.detail.innerHTML.includes("Finish the citation scope"), "An empty in: scope does not remain open for the user to finish typing its citation.");
-  const startupSearchQuery = extractedFunction(fallbackSource, "startupSearchQuery", "showSearchResults", { URLSearchParams, String, INA_SEARCH_COMMAND: require("../src/INASearch-Command"), DEFAULT_STARTUP_QUERY: "", profile: { preferences: { defaultStartupQuery: "" } } });
+  const startupSearchQuery = extractedFunction(fallbackSource, "startupSearchQuery", "showSearchResults", { INASearchStartup: startupRuntime, URLSearchParams, String, INA_SEARCH_COMMAND: require("../src/INASearch-Command"), DEFAULT_STARTUP_QUERY: "", profile: { preferences: { defaultStartupQuery: "" } } });
   assert.strictEqual(startupSearchQuery({ search: "?q=22%20CFR%2042.11" }, "INA 245"), "22 CFR 42.11", "The startup query does not give URL citations priority over the configured default.");
   assert.strictEqual(startupSearchQuery({ search: "?q=%20INA%20215(a)%20" }, "INA 245"), " INA 215(a) ", "Formatting explicitly supplied in the URL query is not preserved for the editable field.");
   assert.strictEqual(startupSearchQuery({ search: "?q=" }, "INA 245"), "", "An explicitly empty q argument was replaced by the configured default citation.");
@@ -2736,7 +2744,7 @@ async function main() {
   assert.strictEqual(startupSearchQuery({ search: "" }, ""), "", "Clearing the configured default did not produce an empty startup search.");
   assert.strictEqual(startupSearchQuery({ search: "?q=INA%20203" }, ""), "INA 203", "A q value did not override an intentionally empty configured default.");
   assert.strictEqual(startupSearchQuery({ search: "" }), "", "The blank profile unexpectedly supplied a startup citation.");
-  assert.strictEqual(startupSearchQuery({ search: `?q=${"a".repeat(600)}` }, "INA 245").length, 500, "The startup query is not length-limited.");
+  assert.strictEqual(startupSearchQuery({ search: `?q=${"a".repeat(600)}` }, "INA 245").length, 600, "The startup query was silently truncated.");
   assert(fallbackSource.includes("if (startupQuery) applySearchQuery(startupQuery, false, true);"), "Initialization does not synchronously preserve the displayed formatting of the startup query.");
   assert(fallbackSource.includes("else openClearedSearchHierarchy();"), "A blank startup does not open the configured empty-search hierarchy with an empty search field.");
   const startupEditableSearch = { value: "" };
@@ -2766,7 +2774,7 @@ async function main() {
   assert.strictEqual(startupEditableSearch.value, " INA 215(a) ", "Startup query formatting is canonicalized before it reaches the editable field.");
   applyStartupSearchQuery(" INA 215(a) ", false);
   assert.strictEqual(startupEditableSearch.value, "INA 215(a)", "Ordinary non-startup query normalization unexpectedly changed.");
-  const startupShareLink = extractedFunction(fallbackSource, "currentViewShareLink", "syncMainShareWarning", { String, URL, profile: blankProfile, currentShareQuery: () => null });
+  const startupShareLink = extractedFunction(fallbackSource, "currentViewShareLink", "syncMainShareWarning", { INASearchStartup: startupRuntime, String, URL, profile: blankProfile, currentShareQuery: () => null });
   const advancedStartupCases = [
     { expression: "INA", route: "hierarchy" },
     { expression: "CFR", route: "hierarchy" },
@@ -2786,18 +2794,19 @@ async function main() {
   for (const testCase of advancedStartupCases) {
     const link = startupShareLink({ href: "https://example.test/INASearch.html?old=1#stale" }, testCase.expression);
     const linkUrl = new URL(link.href);
-    assert.deepStrictEqual([...linkUrl.searchParams.keys()], ["q", "qv"], `The ${testCase.route} share link retained parameters besides q.`);
-    assert.strictEqual(linkUrl.hash, "", `The ${testCase.route} share link retained a fragment.`);
-    const decoded = startupSearchQuery({ search: linkUrl.search }, "INA 245");
-    assert.strictEqual(decoded, testCase.expression, `The ${testCase.route} expression changed during its ?q= URL round trip.`);
+    assert.deepStrictEqual([...linkUrl.searchParams.keys()], [], `The ${testCase.route} share link retained query parameters.`);
+    assert(linkUrl.hash, `The ${testCase.route} share link is missing its fragment.`);
+    const decoded = startupSearchQuery({ search: linkUrl.search, hash: linkUrl.hash }, "INA 245");
+    const expectedSharedQuery = startupRuntime.decodeLocation({ hash: startupRuntime.encodeQueryFragment(testCase.expression) }).query;
+    assert.strictEqual(decoded, expectedSharedQuery, `The ${testCase.route} expression changed during its fragment URL round trip.`);
     startupEditableSearch.value = "";
     startupApplyState.query = "";
     startupApplyState.searchScopeActive = false;
     startupActivatedScope = null;
     applyStartupSearchQuery(decoded, false, true);
     assert.strictEqual(startupActivatedScope, null, `The ${testCase.route} URL activated the retired single citation-filter slot.`);
-    assert.strictEqual(startupEditableSearch.value, testCase.expression, `The ${testCase.route} URL did not reach the editable field intact.`);
-    assert.strictEqual(linkUrl.searchParams.get("qv"), "2");
+    assert.strictEqual(startupEditableSearch.value, expectedSharedQuery, `The ${testCase.route} URL did not reach the editable field intact.`);
+    assert.strictEqual(linkUrl.searchParams.get("qv"), null);
     if (testCase.route === "workspace") assert(searchCommandRuntime.scanCommandSegments(startupEditableSearch.value).hasTopLevelComma, "A shared multi-pane command no longer routes as a workspace.");
     if (testCase.route === "search") assert.strictEqual(searchCommandRuntime.classifyInput(startupEditableSearch.value).status, "valid", "A shared advanced-search command no longer opens as a valid search.");
     if (testCase.route === "definition") assert(/^define:/i.test(startupEditableSearch.value), "A shared Definitions command no longer reaches the definition route.");
@@ -2845,6 +2854,7 @@ async function main() {
   assert.strictEqual(formatNavigationCitationLike("INA 203(b)(1)(a)", "INA 245(c)(2)(B)"), "INA 245(c)(2)(B)", "Parenthesized citation formatting was not retained across a navigation jump.");
   assert.strictEqual(formatNavigationCitationLike("8 USC 1153 b 1 A", "8 U.S.C. 1154(a)(2)(B)"), "8 USC 1154 a 2 B", "Space-delimited citation formatting was not retained across a navigation jump.");
   const applyNavigationQuery = extractedFunction(fallbackSource, "applyNavigationQuery", "applySearchQuery", {
+    profile: { preferences: {} },
     finishCitationNoteDraft: () => true,
     captureStatuteHistoryPresentation: () => {},
     String,
@@ -3086,8 +3096,9 @@ async function main() {
   assert.strictEqual(clickIntersectsCitationInteractiveArea({ target: { closest: () => nearbyControl }, clientX: 0, clientY: 0 }, selectionHost), true, "Clicking a citation control or inline reference can fall through to citation selection.");
   const readerClickSource = fallbackSource.slice(fallbackSource.indexOf('document.addEventListener("click", event => {'), fallbackSource.indexOf('document.addEventListener("mouseover", event => {'));
   assert(readerClickSource.indexOf('const legalUnitTrigger = event.target.closest("[data-legal-unit-kind]")') < readerClickSource.indexOf("const citationSelection = legalCitationSelectionForElement(event.target)"), "Opening the citation dropdown can change the selected unit.");
-  assert(readerClickSource.indexOf('const legalReference = event.target.closest("[data-legal-reference]")') < readerClickSource.indexOf("const citationSelection = legalCitationSelectionForElement(event.target)"), "Opening an inline reference can change the selected unit.");
-  assert(readerClickSource.includes("navigateToLocalLegalReference(legalReference)") && !readerClickSource.includes("openLegalReferencePopover(legalReference, true)"), "Clicking an inline reference must navigate instead of pinning its hover preview.");
+  const referenceClickIndex = readerClickSource.indexOf('const legalReference = event.target.closest("[data-legal-reference]")');
+  assert(referenceClickIndex >= 0 && referenceClickIndex < readerClickSource.indexOf("const citationSelection = legalCitationSelectionForElement(event.target)"), "Opening an inline reference can change the selected unit.");
+  assert(readerClickSource.includes("handleLegalReferenceClick(clickedReference)") && !readerClickSource.includes("openLegalReferencePopover(legalReference, true)"), "Clicking an inline reference must dispatch its configured action instead of pinning its hover preview.");
   assert(readerClickSource.includes("!clickIntersectsCitationInteractiveArea(event, citationSelection)") && readerClickSource.includes("activateLegalCitationSelection(citationSelection)"), "Plain citation-unit clicks are not distinguished from direct clicks on interactive descendants.");
   assert(readerClickSource.includes("hasNativeTextSelection") && readerClickSource.includes("!hasNativeTextSelection"), "A completed native text selection can still fall through to citation-unit activation.");
   assert(fallbackSource.includes("setLegalCitationHover(legalCitationSelectionForElement(event.target))") && fallbackSource.includes("setLegalCitationHover(legalCitationSelectionForElement(event.relatedTarget))"), "Pointer movement does not switch the temporary hover between nested citation units.");
@@ -3450,21 +3461,22 @@ async function main() {
     { system: "INA", citation: "INA 101(a)(15)(H)(i)(b)", action: "copy-ina-citation" },
     { system: "USC", citation: "8 U.S.C. 1101(a)(15)(H)(i)(b)", action: "copy-usc-citation" }
   ], "An INA-opened statutory menu does not show the selected citation followed by its U.S.C. crosswalk.");
-  const currentViewShareLink = extractedFunction(fallbackSource, "currentViewShareLink", "syncMainShareWarning", { String, URL, profile: blankProfile, currentShareQuery: () => null });
+  const currentViewShareLink = extractedFunction(fallbackSource, "currentViewShareLink", "syncMainShareWarning", { INASearchStartup: startupRuntime, String, URL, profile: blankProfile, currentShareQuery: () => null });
   const hostedShareLink = plain(currentViewShareLink({ href: "https://example.test/INASearch.html?old=value#stale" }, "INA 101(a)(15)(H)(i)(b)"));
   const hostedShareUrl = new URL(hostedShareLink.href);
-  assert.strictEqual(hostedShareUrl.searchParams.get("q"), "INA 101(a)(15)(H)(i)(b)", "A hosted share link does not encode the selected legal unit in q.");
-  assert.deepStrictEqual([...hostedShareUrl.searchParams.keys()], ["q", "qv"], "A hosted share link retained unrelated URL parameters.");
-  assert.strictEqual(hostedShareUrl.hash, "", "A hosted share link retained a stale fragment.");
+  assert.strictEqual(hostedShareUrl.hash, "#ina101(a)(15)(H)(i)(b)", "A hosted share link does not encode the selected legal unit.");
+  assert.deepStrictEqual([...hostedShareUrl.searchParams.keys()], [], "A hosted share link retained unrelated URL parameters.");
+  assert.notStrictEqual(hostedShareUrl.hash, "#stale", "A hosted share link retained a stale fragment.");
   assert.strictEqual(hostedShareLink.local, false, "A hosted share link was incorrectly marked local.");
   const localShareLink = plain(currentViewShareLink({ href: "file:///Users/Test/INASearch.html" }, "8 CFR 214.2(a)(2)"));
-  assert.strictEqual(new URL(localShareLink.href).searchParams.get("q"), "8 CFR 214.2(a)(2)", "A local share link does not encode the selected legal unit in q.");
+  assert.strictEqual(new URL(localShareLink.href).hash, "#8cfr214.2(a)(2)", "A local share link does not encode the selected legal unit.");
   assert.strictEqual(new URL(localShareLink.href).origin, "https://inasearch.pages.dev", "A file URL share link did not use the designated hosted destination.");
   assert.strictEqual(localShareLink.local, false, "A hosted destination retained the local-link warning state.");
   const legalUnitShareLink = extractedFunction(fallbackSource, "legalUnitShareLink", "copyLegalText", { String, window: { location: { href: "file:///unused" } }, currentViewShareLink });
   const citationShareLink = plain(legalUnitShareLink("INA 101(a)(15)(H)(i)(b)", { href: "https://example.test/INASearch.html?q=unrelated#stale" }));
-  assert.strictEqual(new URL(citationShareLink.href).searchParams.get("q"), "INA 101(a)(15)(H)(i)(b)", "The citation-specific share link copied the global view instead of only the selected citation.");
-  assert.strictEqual(new URL(citationShareLink.href).hash, "", "The citation-specific share link retained a stale fragment.");
+  assert.strictEqual(new URL(citationShareLink.href).hash, "#ina101(a)(15)(H)(i)(b)", "The citation-specific share link copied the global view instead of only the selected citation.");
+  assert.deepStrictEqual([...new URL(citationShareLink.href).searchParams.keys()], [], "The citation-specific share link retained unrelated query parameters.");
+  assert.strictEqual(startupRuntime.decodeLocation(new URL(citationShareLink.href)).query, "ina101(a)(15)(H)(i)(b)", "The shared fragment did not decode to the selected citation.");
   const shareState = { view: "search", focusedCitationMode: false, focusedWorkspaceOrigin: "", definitionQuery: "" };
   let shareSearchExpression = 'common:subparagraph in:CFR  "status.adjustment"';
   const currentShareQuery = extractedFunction(fallbackSource, "currentShareQuery", "currentViewShareLink", {
@@ -4001,11 +4013,12 @@ async function main() {
   const resolveKnownCitationPathForParser = extractedFunction(fallbackSource, "resolveKnownCitationPath", "nearestStructuralPath", { knownInaCitationPaths: compactKnownInaPaths, knownUscCitationPaths: compactKnownUscPaths, componentTokens: componentTokensForParser, citationPathKey: (section, pathParts) => `${statutoryNormPart(section)}:${pathParts.map(statutoryNormPart).join("/")}`, normCitationPart: statutoryNormPart });
   const section1182ForScopeRange = hydratedSource.title8.sections.find(section => String(section.section) === "1182");
   const section1185ForStartup = hydratedSource.title8.sections.find(section => String(section.section) === "1185");
+  const section1227ForScopeRange = hydratedSource.title8.sections.find(section => String(section.section) === "1227");
   const section1161ForIna = hydratedSource.title8.sections.find(section => String(section.section) === "1161");
   const section31ForTransfer = hydratedSource.title8.sections.find(section => String(section.section) === "31");
   const section100ForTransfer = hydratedSource.title8.sections.find(section => String(section.section) === "100");
   const section724ForTransfer = hydratedSource.title8.sections.find(section => String(section.section) === "724a–1");
-  const localParserSectionMap = new Map([["1101", section1101ForCompactPaths], ["1153", section1153ForCompactPaths], ["1161", section1161ForIna], ["1182", section1182ForScopeRange], ["1185", section1185ForStartup], ["1255", section1255ForCompactPaths]]);
+  const localParserSectionMap = new Map([["1101", section1101ForCompactPaths], ["1153", section1153ForCompactPaths], ["1161", section1161ForIna], ["1182", section1182ForScopeRange], ["1185", section1185ForStartup], ["1227", section1227ForScopeRange], ["1255", section1255ForCompactPaths]]);
   for (const section of [section31ForTransfer, section100ForTransfer, section724ForTransfer]) {
     for (const target of section.transferTargets) {
       localParserSectionMap.set(statutoryNormPart(target.source), section);
@@ -4015,9 +4028,9 @@ async function main() {
   const parseLocalStatute = extractedFunction(fallbackSource, "parseLocalStatute", "parseFallbackStatute", {
     corpus: hydratedSource,
     hasLocalUscCache: true,
-    inaMap: new Map([["242a", full.corpus.inaCrosswalk.find(row => row.inaSection === "242A")], ["242", full.corpus.inaCrosswalk.find(row => row.inaSection === "242")], ["101", { inaSection: "101", uscSection: "1101", hasEquivalent: true }], ["203", { inaSection: "203", uscSection: "1153", hasEquivalent: true }], ["210a", full.corpus.inaCrosswalk.find(row => row.inaSection === "210A")], ["212", { inaSection: "212", uscSection: "1182", hasEquivalent: true }], ["215", { inaSection: "215", uscSection: "1185", hasEquivalent: true }], ["245", { inaSection: "245", uscSection: "1255", hasEquivalent: true }], ["274", full.corpus.inaCrosswalk.find(row => row.inaSection === "274")], ["401", full.corpus.inaCrosswalk.find(row => row.inaSection === "401")], ["404", full.corpus.inaCrosswalk.find(row => row.inaSection === "404")]]),
+    inaMap: new Map([["242a", full.corpus.inaCrosswalk.find(row => row.inaSection === "242A")], ["242", full.corpus.inaCrosswalk.find(row => row.inaSection === "242")], ["101", { inaSection: "101", uscSection: "1101", hasEquivalent: true }], ["203", { inaSection: "203", uscSection: "1153", hasEquivalent: true }], ["210a", full.corpus.inaCrosswalk.find(row => row.inaSection === "210A")], ["212", { inaSection: "212", uscSection: "1182", hasEquivalent: true }], ["215", { inaSection: "215", uscSection: "1185", hasEquivalent: true }], ["237", full.corpus.inaCrosswalk.find(row => row.inaSection === "237")], ["245", { inaSection: "245", uscSection: "1255", hasEquivalent: true }], ["274", full.corpus.inaCrosswalk.find(row => row.inaSection === "274")], ["401", full.corpus.inaCrosswalk.find(row => row.inaSection === "401")], ["404", full.corpus.inaCrosswalk.find(row => row.inaSection === "404")]]),
     sectionMap: localParserSectionMap,
-    uscToIna: new Map([["1101", { inaSection: "101", uscSection: "1101", hasEquivalent: true }], ["1153", { inaSection: "203", uscSection: "1153", hasEquivalent: true }], ["1161", full.corpus.inaCrosswalk.find(row => row.inaSection === "210A")], ["1182", { inaSection: "212", uscSection: "1182", hasEquivalent: true }], ["1185", { inaSection: "215", uscSection: "1185", hasEquivalent: true }], ["1255", { inaSection: "245", uscSection: "1255", hasEquivalent: true }]]),
+    uscToIna: new Map([["1101", { inaSection: "101", uscSection: "1101", hasEquivalent: true }], ["1153", { inaSection: "203", uscSection: "1153", hasEquivalent: true }], ["1161", full.corpus.inaCrosswalk.find(row => row.inaSection === "210A")], ["1182", { inaSection: "212", uscSection: "1182", hasEquivalent: true }], ["1185", { inaSection: "215", uscSection: "1185", hasEquivalent: true }], ["1227", full.corpus.inaCrosswalk.find(row => row.inaSection === "237")], ["1255", { inaSection: "245", uscSection: "1255", hasEquivalent: true }]]),
     findKnownPrefix,
     resolveIndexedCompactStatutePath: compactPathApi.resolveIndexedCompactStatutePath,
     resolveComponents: resolveComponentsForParser,
@@ -4314,8 +4327,21 @@ async function main() {
     isHierarchyBrowse: result => Boolean(result?.valid && ["hierarchy", "hierarchy-matches"].includes(result.level)),
     authorityHierarchyNodes: hierarchyModel.authorityHierarchyNodes,
     hierarchyNodeAncestors: hierarchyParsing.hierarchyNodeAncestors,
-    parseCitation: parseCitationForScope
+    parseCitation: parseCitationForScope,
+    knownUscCitationPaths: compactKnownUscPaths,
+    componentTokens: componentTokensForParser,
+    canonicalPath: path => path.map(token => `(${token})`).join(""),
+    cachedCfrBlockPaths: record => require("../src/INASearch-CFR-Hierarchy").index(record).paths
   });
+  const inheritedCfrParagraphRange = parseSearchScope("8 CFR 214.2(h)(1)–(3)");
+  assert(inheritedCfrParagraphRange.valid, inheritedCfrParagraphRange.message);
+  const inheritedCfrPaths = [...inheritedCfrParagraphRange.pathAlternativesBySection.get("8:214.2")];
+  assert(inheritedCfrPaths.every(path => path[0] === "h" && ["1", "2", "3"].includes(path[1])), "An abbreviated CFR range escaped its inherited paragraph.");
+  assert(inheritedCfrPaths.some(path => JSON.stringify(path) === JSON.stringify(["h", "3"])), "An abbreviated CFR range omitted its ending paragraph.");
+  assert.strictEqual(parseSearchScope("237(a)(1)-(b)(2)").valid, false, "A non-existent INA237(b)(2) endpoint was accepted.");
+  const inheritedInaParagraphRange = parseSearchScope("237(a)(1)-(3)");
+  assert(inheritedInaParagraphRange.valid, inheritedInaParagraphRange.message);
+  assert([...inheritedInaParagraphRange.pathAlternativesBySection.get("8-1227")].every(path => path[0] === "a" && ["1", "2", "3"].includes(path[1])), "An abbreviated INA range escaped its inherited subsection.");
   const wholeInaScope = parseSearchScope("INA");
   assert(!wholeInaScope.sectionIds.has("8-1252c"), "Supplemental browsing must not add non-INA provisions to INA-only search scopes.");
   assert(wholeInaScope.valid && wholeInaScope.hierarchy === "hierarchy" && wholeInaScope.sectionIds.size === 177, `Bare INA does not scope every locally mapped operative INA section exactly once (${wholeInaScope.sectionIds.size}).`);
@@ -5793,6 +5819,22 @@ async function main() {
   assert.deepStrictEqual({ operative: statutoryFormattingAudit.citationLinks, total: statutoryFormattingAudit.citationLinks + ancillaryCitationLinks }, { operative: 6439, total: 32262 }, "Unexpected generated-link inventory in the expanded statutory corpus.");
 
   const migration = profileMigrationFunctions(fallbackSource);
+  const legacyNavigationPreferences = { ...blankProfile.preferences };
+  delete legacyNavigationPreferences.footnotesAfterCitation;
+  delete legacyNavigationPreferences.footnoteGroupDepth;
+  assert.strictEqual(migration.normalizeProfile({ ...blankProfile, preferences: legacyNavigationPreferences }).preferences.footnotesAfterCitation, false, "Older profiles retain source footnote placement");
+  for (const value of [true, false]) {
+    const normalized = migration.normalizeProfile({ ...blankProfile, preferences: { ...blankProfile.preferences, footnoteGroupDepth: undefined, footnotesAfterCitation: value } });
+    assert.strictEqual(migration.normalizeProfile(normalized).preferences.footnotesAfterCitation, value, "Footnote placement survives save/import normalization");
+  }
+  delete legacyNavigationPreferences.includeSameSectionJumpsInHistory;
+  assert.strictEqual(migration.normalizeProfile({ ...blankProfile, preferences: legacyNavigationPreferences }).preferences.includeSameSectionJumpsInHistory, true, "Older profiles include same-section departure positions by default.");
+  for (const value of [true, false]) {
+    const normalized = migration.normalizeProfile({ ...blankProfile, preferences: { ...blankProfile.preferences, includeSameSectionJumpsInHistory: value } });
+    assert.strictEqual(normalized.preferences.includeSameSectionJumpsInHistory, value, "Imported navigation preferences retain an explicit opt-in or opt-out.");
+    assert.strictEqual(migration.normalizeProfile(normalized).preferences.includeSameSectionJumpsInHistory, value, "Repeated profile normalization preserves the saved navigation choice.");
+  }
+
   for (const authority of ["ina", "usc"]) {
     const legacy = plain(migration.normalizeProfile({ ...blankProfile, preferences: { ...blankProfile.preferences, statutoryNavigationSystem: authority, emptySearchView: "both", closeBlankCompanionOnSectionOpen: false } }));
     assert.strictEqual(legacy.preferences.statutoryNavigationSystem, authority, "A saved shared authority choice must survive the homepage change.");

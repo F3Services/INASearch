@@ -55,13 +55,13 @@ function testBooleanGrammar() {
   const escapedOperators = command.parseCommand("\\OR \\NOT");
   assert.strictEqual(escapedOperators.ok, true, "Escaped operator words should remain literal terms.");
   assert.deepStrictEqual(escapedOperators.clauses.map(clause => clause.alternatives[0].value), ["OR", "NOT"]);
-  assert(codes(command.parseCommand("term1 NOT term2")).includes("not-unsupported"), "NOT was silently accepted.");
-  assert(codes(command.parseCommand("term1 (term2 (term3 term4))")).includes("nested-group"), "Nested groups were silently accepted.");
+  assert.strictEqual(command.parseCommand("term1 NOT term2").ok, true);
+  assert.strictEqual(command.parseCommand("term1 (term2 (term3 term4))").ok, true);
   assert(codes(command.parseCommand("OR term1")).includes("misplaced-or"), "A leading OR was silently accepted.");
   assert(codes(command.parseCommand("term1 OR")).includes("misplaced-or"), "A trailing OR was silently accepted.");
   assert.strictEqual(command.parseCommand('"unfinished').status, "incomplete");
   assert.strictEqual(command.parseCommand("(unfinished").status, "incomplete");
-  assert(codes(command.parseCommand('(in:INA waiver)')).includes("modifier-inside-group"), "A modifier inside an OR group was accepted.");
+  assert.strictEqual(command.parseCommand('(in:INA waiver)').ok, true);
   assert.strictEqual(command.parseCommand('"in:CFR"').scope, null, "A tag inside quotes became a modifier.");
 }
 
@@ -227,7 +227,71 @@ function testMixedCitationScopes() {
   assert(command.matchCitationPath(command.scanCitationPath('(a)2b'), {path:['a','2','B'], inputParts:['a','2','B']}));
 }
 
+
+function testFactoredExpressionGrammar() {
+  const shape = node => !node ? null : node.type === 'atom' ? [node.type, node.value, node.mode] : node.children ? [node.type, ...node.children.map(shape)] : node.child ? ['not', shape(node.child)] : [node.type, node.value || node.kinds];
+  const atom = (value, mode = 'substring') => ['atom', value, mode];
+  assert.deepStrictEqual(shape(command.parseCommand('alpha OR beta gamma').expression), ['and', ['or', atom('alpha'), atom('beta')], atom('gamma')]);
+  assert.deepStrictEqual(shape(command.parseCommand('((alpha OR beta gamma))').expression), ['one', atom('alpha'), atom('beta'), atom('gamma')]);
+  assert.deepStrictEqual(shape(command.parseCommand('((alpha beta gamma))').expression), ['one', atom('alpha'), atom('beta'), atom('gamma')]);
+  assert.deepStrictEqual(shape(command.parseCommand('((alpha beta) gamma)').expression), ['or', ['or', atom('alpha'), atom('beta')], atom('gamma')]);
+  assert.deepStrictEqual(shape(command.parseCommand('( (alpha beta) )').expression), ['or', atom('alpha'), atom('beta')]);
+  assert.deepStrictEqual(shape(command.parseCommand('--alpha -(beta -gamma)').expression), ['and', atom('alpha'), ['not', ['or', atom('beta'), ['not', atom('gamma')]]]]);
+  assert.deepStrictEqual(shape(command.parseCommand('word:(6 six) AND NOT XOR').expression), ['and', ['or', atom('6', 'word'), atom('six', 'word')], atom('AND'), atom('NOT'), atom('XOR')]);
+  for (const value of [' ', '\t', '  ']) {
+    const parsed = command.parseCommand(JSON.stringify(value).replace(/\\t/g, '\t'));
+    assert.strictEqual(parsed.ok, true);
+    assert.strictEqual(parsed.expression.value, value);
+  }
+  assert.strictEqual(command.parseCommand('"  alpha  beta\t "').expression.value, '  alpha  beta\t ');
+  assert.deepStrictEqual(shape(command.parseCommand('(in:237 -in:237(a) word:president)').expression), ['or', ['in', '237'], ['not', ['in', '237(a)']], atom('president', 'word')]);
+  for (const input of ['-', 'word:', 'alpha OR', '((alpha beta)']) assert.notStrictEqual(command.parseCommand(input).status, 'valid', input);
+  for (const input of ['((alpha beta gamma))', '(((alpha beta)))', '((((alpha beta))))', '-(alpha (beta gamma))', 'word:(6 six)', '(in:237 -in:237(a))', '"  alpha  beta\t "']) {
+    const parsed = command.parseCommand(input);
+    assert(parsed.ok, input);
+    assert.deepStrictEqual(shape(command.parseCommand(command.serializeCommand(parsed)).expression), shape(parsed.expression), input + ' round trip');
+  }
+  const escapedNegative = command.parseCommand('\\-alpha');
+  assert.strictEqual(command.parseCommand(command.serializeCommand(escapedNegative)).expression.value, '-alpha');
+  const many = Array.from({length: 30}, (_, i) => `(a${i} b${i})`).join(' ');
+  assert.strictEqual(command.parseCommand(many).expression.children.length, 30, 'Factored alternatives expanded or truncated');
+  assert.strictEqual(command.QUERY_VERSION, 3);
+  assert.strictEqual(command.migrateQuery('in:highlights', 2), 'in:highlights');
+  const migrated = command.parseCommand(command.migrateQuery('-alpha word:6', 2));
+  assert.deepStrictEqual(shape(migrated.expression), ['and', atom('-alpha'), atom('word:6')]);
+  assert.strictEqual(command.migrateQuery('in:237(a) -(b) waiver', 2), 'in:237(a) -(b) waiver');
+  assert.strictEqual(command.migrateQuery('-alpha word:6', 3), '-alpha word:6');
+}
+
+function testCompleteCitationOperands() {
+  for (const locator of ['20 CFR 655 subpart B', '20 CFR pt. 655 subpt. B', 'INA tit. II ch. 2', '8 USC ch. 12 subch. II', '20cfr655.B', 'INA title II chapter 2', '8 CFR 214.2(h)(1)–(3)', '237(a)(1)-(b)(2)']) {
+    const ast = command.parseCommand(`in:${locator} waiver`);
+    assert.strictEqual(ast.ok, true, locator);
+    assert.strictEqual(ast.expression.children[0].value, locator, locator + ' was truncated');
+    assert.strictEqual(ast.expression.children[1].value, 'waiver');
+    assert.strictEqual(command.readCitationLocator(locator, 0, {whole:true}).end, locator.length);
+  }
+  assert.strictEqual(command.splitTopLevelCommands('-in:237(a),238 waiver').hasTopLevelComma, false);
+  assert.strictEqual(command.readCitationLocator('INA waiver', 0, {whole:true}).status, 'invalid');
+  assert.strictEqual(command.parseCommand('in:"237(a)!" waiver').status, 'invalid');
+  assert.strictEqual(command.parseCommand('in:"237(a)').status, 'incomplete');
+  for (const input of ['in:"237(a" waiver', 'cites:"8 CFR 214.2(h"', '-in:"237(a"']) {
+    const parsed = command.parseCommand(input);
+    assert.strictEqual(parsed.status, 'incomplete', input + ': closed quotes hid an incomplete citation');
+    assert(parsed.errors.some(error => error.code === 'incomplete-citation'), input);
+  }
+
+  assert.strictEqual(command.parseCommand('in:237(a)', {citationResolver: () => ({valid:false})}).status, 'invalid');
+  for (const input of ['in:237(a)! waiver', 'cites:237(a)(bad unit) waiver', 'in:20cfr655.B! waiver']) assert.strictEqual(command.parseCommand(input).status, 'invalid', input);
+  assert.deepStrictEqual(command.parseCommand('in:notes in:8 CFR president').branches, [{kind:'notes',locations:['8 CFR'],highlightMode:null}]);
+  assert.strictEqual(command.parseCommand('in:law common:CFR=section president').ok, true);
+  const ast = command.parseCommand('in:237(a) waiver', {citationResolver: value => ({ok:false,status:'invalid',error:'Unknown provision'})});
+  assert.strictEqual(ast.status, 'invalid', 'Resolver rejection was ignored');
+}
+
 function main() {
+  testFactoredExpressionGrammar();
+  testCompleteCitationOperands();
   testBrowserAndNodeExports();
   testTopLevelSplitting();
   testBooleanGrammar();

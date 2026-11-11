@@ -2,7 +2,7 @@
 
 Ordinary `npm run build` uses the checked-in `src/brotli/decoder_bg.wasm` and JavaScript binding. It checks their SHA-256 hashes and the pinned source hashes before embedding them. No decoder is fetched at runtime.
 
-The wrapper uses `brotli-decompressor` **5.0.3**, with its default safe `std` implementation. It disables the optional unsafe and FFI features. The low-level streaming API writes into a fixed buffer sized to the verified corpus manifest; extra output, incomplete streams, invalid padding and trailing input are rejected. The output ceiling is 64 MiB and the WebAssembly linear-memory maximum is 256 MiB. The browser checks the compressed size and SHA-256 before decoding and the resulting size and SHA-256 afterward.
+The wrapper uses `brotli-decompressor` **6.2.0**, with its default safe `std` implementation. This release includes the invalid block-switch error fix. The build disables the optional unsafe and FFI features. The low-level streaming API writes into a fixed buffer sized to the verified corpus manifest; extra output, incomplete streams, invalid padding and trailing input are rejected. The output ceiling is 64 MiB and the WebAssembly linear-memory maximum is 256 MiB. The browser checks the compressed size and SHA-256 before decoding and the resulting size and SHA-256 afterward.
 
 Decoding normally runs in a temporary offline Blob worker, with a 30-second deadline and termination after its outstanding requests finish. Browsers that cannot construct workers use the same bounded decoder on the main thread. Cached openings and the uncompressed edition do not require Brotli decoding.
 

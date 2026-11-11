@@ -72,9 +72,20 @@ const clipped = rows('"this title"',{},2)[0];
 assert.equal(visible(api.occurrenceRowTextHtml(clipped)), '…INA 101(a)(15)(H)(i)(b) m…', 'A clipped match must display the entire converted reference.');
 const cfrRow = rows('allowed')[0];
 assert.equal(visible(api.occurrenceRowTextHtml(cfrRow)), '(a) Admission under INA 101(a)(15)(H)(i)(b) is allowed.', 'CFR fragments must map snippet offsets into their source block.');
-const combined = rows('common:section "this title" condition')[0];
-assert(visible(api.occurrenceRowTextHtml(combined)).includes('A condition in INA 214(a) applies.'), 'An additional condition must convert references using its own source field.');
-assert.deepEqual(marks(api.occurrenceRowTextHtml(combined)), ['INA 101(a)(15)(H)(i)(b)','condition'], 'Each condition must retain its highlight after conversion.');
+const combined = rows('common:section "1101" condition');
+assert.equal(combined.length, 2, 'Separate provisions must produce their own grouped evidence rows.');
+assert.deepEqual(combined.map(row => row.path), [['a'], ['b']], 'Grouped evidence citations lost their source paths.');
+assert(combined.every(row => row.grouped && row.commonCitation === 'INA 214'), 'Sibling evidence must share the section as its common unit.');
+for (const [index, expectedText, expectedMarks] of [
+  [0, 'An employer described in INA 101(a)(15)(H)(i)(b) must comply.', ['INA 101(a)(15)(H)(i)(b)']],
+  [1, 'A condition in INA 214(a) applies.', ['condition']]
+]) {
+  const row = combined[index];
+  assert.deepEqual(row.snippet.source.target.recordPath, [index], 'A grouped snippet refers to another provision source field.');
+  const html = api.occurrenceRowTextHtml(row);
+  assert.equal(visible(html), expectedText, 'Each grouped citation must display only its own converted source context.');
+  assert.deepEqual(marks(html), expectedMarks, 'Each grouped citation must retain its precise converted highlight.');
+}
 const listText = 'sections 1101(a) and section 1184(a) of this title';
 const listReferences = [['sections 1101(a)','1101'], ['section 1184(a) of this title','1184']].map(([phrase,section])=>({...reference,start:listText.indexOf(phrase),end:listText.indexOf(phrase)+phrase.length,text:phrase,targetSection:section,targetPath:['a']}));
 const listSource = {authority:'ina',recordId:section.id,target:{field:'body',recordPath:[2],subfield:'text'}};

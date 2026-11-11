@@ -46,8 +46,20 @@ async function main() {
   assert.deepEqual(rows(occurrence.search(projection, "sharedneedle", { authorities: "cfr" })).map(row => row.citation), ["8 CFR 1.1(a)"], "Existing CFR citations must be preserved.");
   for (const alias of ["USC", "statute", "statutes", "statutory"]) {
     assert.equal(occurrence.search(projection, command.parseCommand(`in:${alias} offenseneedle`)).totalOccurrences, 1, `The ${alias} scope must include referenced USC body text.`);
+    const ast = command.parseCommand(`in:${alias} offenseneedle`);
+    assert.equal(ast.status, "valid", `The shared grammar must preserve the ${alias} authority alias.`);
+    assert.equal(query.search(projection, ast, {plan:{queryVersion:3,expression:ast.expression}}).totalOccurrences, 1, `The ${alias} expression scope must include referenced USC without legacy adaptation.`);
+    assert.equal((await occurrence.searchAsync(projection, ast)).totalOccurrences, 1, `The asynchronous ${alias} authority scope must match synchronous execution.`);
   }
   assert.equal(occurrence.search(projection, command.parseCommand("in:INA offenseneedle")).totalOccurrences, 0, "The INA command scope must exclude cross-title USC.");
+  assert.equal(query.search(projection,command.parseCommand("in:INA offenseneedle"),{plan:{queryVersion:3,expression:command.parseCommand("in:INA offenseneedle").expression}}).totalOccurrences,0,"An unresolved INA expression scope must exclude external USC.");
+  for (const alias of ["CFR", "regulation", "regulations", "regulatory"]) {
+    assert.deepEqual(rows(occurrence.search(projection,command.parseCommand(`in:${alias} sharedneedle`))).map(row=>row.authority),["cfr"],`The ${alias} scope must preserve the regulation authority boundary.`);
+    const commonAst=command.parseCommand(`in:${alias} common:paragraph sharedneedle regulation`);
+    assert.deepEqual(commonAst.common.authorities,["cfr"],`The ${alias} scope must infer CFR Common levels.`);
+    assert.equal(commonAst.common.levels.cfr,"paragraph-1",`The ${alias} Common paragraph must use the CFR depth.`);
+    assert.equal(occurrence.search(projection,commonAst).totalOccurrences,2,`The ${alias} Common query must retain CFR evidence.`);
+  }
   assert.equal(occurrence.search(projection, "alphaneedle betaneedle", { authorities: "usc" }).totalOccurrences, 0);
   assert.equal(occurrence.search(projection, "alphaneedle betaneedle", { authorities: "usc", common: { statute: "subsection" } }).totalOccurrences, 2, "Statutory Common levels must apply to external USC.");
   assert.deepEqual(rows(occurrence.search(projection, "sharedneedle", { scope: { system: "usc", title: 18, sections: ["16"] } })).map(row => row.recordId), ["18-16"], "A USC title scope must exclude identical section numbers in other titles.");

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "decoder": "brotli-decompressor",
-  "version": "5.0.3",
+  "version": "6.2.0",
   "wasmBindgen": "0.2.105",
   "rust": "1.90.0",
   "features": [
@@ -12,29 +12,29 @@
   "memoryLimitBytes": 268435456,
   "files": {
     "decoder.js": "08bba1c650d1731bb86fff5757f1756023594ba175c3c09da1608d14b007006d",
-    "decoder_bg.wasm": "85e7c73872351e4194a2b89e1236e47e8dda09eb64db37b070465fb3482e8bc5"
+    "decoder_bg.wasm": "9b75f55e09ad579211130e5f9fc80a8c3cb739e515fc629fbe7f199ab2931bee"
   },
   "sources": {
-    "tools/brotli-decoder/Cargo.toml": "d7f7af1a8ad658bf82cb7e91b13058cda5b9398b5dfc54119f33d4563abcc165",
-    "tools/brotli-decoder/Cargo.lock": "da1e1b5f52d68b565e7e46850240092d098062e1d36e34f4af0875fdba149fc5",
+    "tools/brotli-decoder/Cargo.toml": "08629f43f5d079bf499c907a716cdc79d36b1e47ad1f968f289245f438b49afc",
+    "tools/brotli-decoder/Cargo.lock": "52424fc5aaff0a255d121ead869e5fadeac240298fa7b72791cddad127faee95",
     "tools/brotli-decoder/src/lib.rs": "5988aa4b3096406f5ab00e1e77172e309e571ec5098d20ea6a69e578e7e7e0af",
-    "tools/build-brotli-decoder.js": "e56fe39bcfcdf4d1b39a21522549fa31dfc4ab15ebf2786d73026a6f11113daa"
+    "tools/build-brotli-decoder.js": "5a21b44021b204417a99100366f59f3bbab2fc40edd8bd52128f38ddfb99cfd2"
   },
   "rustCrates": [
     {
       "name": "alloc-no-stdlib",
-      "version": "2.0.4",
-      "checksum": "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+      "version": "3.0.0",
+      "checksum": "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
     },
     {
       "name": "alloc-stdlib",
-      "version": "0.2.4",
-      "checksum": "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+      "version": "0.3.0",
+      "checksum": "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
     },
     {
       "name": "brotli-decompressor",
-      "version": "5.0.3",
-      "checksum": "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+      "version": "6.2.0",
+      "checksum": "34c6783f42c21c952ad7112b354f0ba2f10760e9decea5b1b60523d6e270faaf"
     },
     {
       "name": "bumpalo",

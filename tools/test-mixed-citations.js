@@ -50,7 +50,7 @@ function createParser(extraCorpus = {}) {
   });
   const start = source.indexOf("    const compactStatutePathIndexes = new Map();");
   const end = source.indexOf("\n\n    function structuredCloneSafe(", start);
-  const names = ["canonicalPath", "componentTokens", "compactHierarchyTokens", "unverifiedCitationPath", "resolveComponents", "resolveKnownCitationPath", "findKnownPrefix", "letteredIdentifierFamily", "statuteSectionFamilyResult", "parseStatuteSectionOrFamily", "parseExternalStatute", "parseFallbackStatute", "parseLocalStatute", "indexedCfrSection", "resolveIndexedCfrPath", "parseCfr", "parseCitation", "citationInputCanContinue", "searchScopeDescriptor", "inferredSearchScopeEndpoint", "searchScopeRange", "parseSearchScope"];
+  const names = ["canonicalPath", "componentTokens", "compactHierarchyTokens", "unverifiedCitationPath", "resolveComponents", "resolveKnownCitationPath", "findKnownPrefix", "letteredIdentifierFamily", "statuteSectionFamilyResult", "parseStatuteSectionOrFamily", "parseExternalStatute", "parseFallbackStatute", "parseLocalStatute", "indexedCfrSection", "compactCfrPathIndex", "resolveIndexedCfrPath", "parseCfr", "parseCitation", "citationInputCanContinue", "searchScopeDescriptor", "inferredSearchScopeEndpoint", "searchScopeRange", "parseSearchScope"];
   names.push("uscSection", "uscMapping", "uscBase", "parseUscCitation", "namedHierarchyUnits");
   names.push("transferSourceKey", "transferTargetForSource", "transferTargetLabel", "transferTargetUrl", "transferRecord");
   vm.runInContext(source.slice(start, end) + "\n" + names.map(name => functionSource(source, name)).join("\n"), context);
@@ -91,6 +91,39 @@ function run() {
   for (const notation of ["(h)2iA", "h(2)iA", "(h)(2)i(A)", "h2(i)A"]) {
     expect(`214.2${notation}`, "8 CFR 214.2(h)(2)(i)(A)");
     expect(`8 CFR214.2${notation}`, "8 CFR 214.2(h)(2)(i)(A)");
+  }
+  for (const notation of ["h162", "(h)162", "h(16)2", "h16(2)", "(h)(16)(2)", "h 16 2", "h16ii"]) {
+    expect(`214.2${notation}`, "8 CFR 214.2(h)(16)(ii)");
+    expect(`8 CFR214.2${notation}`, "8 CFR 214.2(h)(16)(ii)");
+  }
+  expect("214.2h21A", "8 CFR 214.2(h)(2)(i)(A)");
+  expect("214.2(h)(2)(1)(I)", "8 CFR 214.2(h)(2)(i)(I)");
+  expect("212a1a2", "INA 212(a)(1)(A)(ii)");
+  for (const input of ["214.2(h)(162)", "214.2(h)(16)(2", "214.2h1602", "214.2(h)(2)(i)(1)", "214.2(h)(2)(i)(100)"]) {
+    assert(!api.parseCitation(input)?.valid, `${input} must not split explicit units, accept invalid aliases, or turn CFR letters into numbers`);
+  }
+  const cfrFixture = { title: 8, section: "999.1", blocks: [
+    "(a)(2)", "(a)(1)(ii)", "(a)(1)(2)", "(a)(12)", "(a)(1)(ii)(A)(1)(ii)",
+    "(a)(1)(ii)(A)(1)(i)(I)", "(a)(1)(ii)(C)", "(a)(1)(ii)(I)", "(a)(i)"
+  ].map(a => ({ a, x: a })) };
+  const numeric = api.resolveIndexedCfrPath(cfrFixture, "a12");
+  assert.deepEqual(plain(numeric?.path), ["a", "12"], "An exact numeric paragraph must outrank decimal aliases");
+  assert(numeric.ambiguity.options.some(option => option.path.join("/") === "a/1/ii"), "Adjacent number splits must remain visible as ambiguity choices");
+  assert.deepEqual(plain(api.resolveIndexedCfrPath(cfrFixture, "(a)(1)(2)")?.path), ["a", "1", "2"], "Explicit numeric paragraphs must outrank Roman aliases at the same parent");
+  for (const raw of ["a12A12", "a(1)2A12", "(a)(1)(2)(A)12"]) {
+    const result = api.resolveIndexedCfrPath(cfrFixture, raw);
+    assert.deepEqual(plain(result?.path), ["a", "1", "ii", "A", "1", "ii"], "Both CFR Roman levels must allow decimal aliases");
+  }
+  for (const raw of ["a12A1ii", "a(1)2A1ii"]) {
+    const result = api.resolveIndexedCfrPath(cfrFixture, raw);
+    assert(result?.ambiguity, "A decimal alias before a Roman-suffix ambiguity must preserve the choices");
+    for (const option of result.ambiguity.options) {
+      const edited = api.citationWithStatuteInterpretation(raw, result.ambiguity, option);
+      assert.deepEqual(plain(api.resolveIndexedCfrPath(cfrFixture, edited)?.path), plain(option.path), `${raw} ambiguity edits must use the entered alias length`);
+    }
+  }
+  for (const raw of ["a1ii100", "(a)(1)(ii)(1)", "(a)(1)"]) {
+    assert(!api.resolveIndexedCfrPath(cfrFixture, raw), `${raw} must not treat an alphabetic CFR level as Roman`);
   }
   expect("INA101(a)15H(2)a", "INA 101(a)(15)(H)(ii)(a)");
   expect("8 USC 1101(a)15H(2)a", "8 U.S.C. 1101(a)(15)(H)(ii)(a)");
@@ -157,7 +190,7 @@ function run() {
     // Every possible single explicit boundary and alternating boundaries exercise
     // compact stretches on both sides, including aliases with different lengths.
     const forms = parts.map((_, index) => parts.map((part, i) => i === index ? `(${part})` : part).join(""));
-    forms.push(parts.map((part, i) => i % 2 ? part : `(${part})`).join(""));
+    forms.push(parts.join(""), parts.map(part => `(${part})`).join(""), parts.map((part, i) => i % 2 ? part : `(${part})`).join(""));
     return new Set(forms);
   };
   const audit = (resolve, candidates, count, sectionNumber) => {
@@ -181,7 +214,7 @@ function run() {
     const index = api.compactStatutePathIndex("usc", section.section, section);
     for (const candidates of index.values()) audit(input => api.resolveIndexedCompactStatutePath("usc", section.section, section, input), candidates, "statute", section.section);
   }
-  for (const section of corpus.cfr.sections) for (const candidates of cfrHierarchy.index(section).byCompact.values()) audit(input => api.resolveIndexedCfrPath(section, input), candidates, "cfr", section.section);
+  for (const section of corpus.cfr.sections) for (const candidates of api.compactCfrPathIndex(section).values()) audit(input => api.resolveIndexedCfrPath(section, input), candidates, "cfr", section.section);
   assert(statuteForms > 30000 && cfrForms > 30000);
   console.log(`PASS mixed citations: examples, invalid/partial input, structural fallback, ambiguity edits, ranges; ${statuteForms} statutory and ${cfrForms} CFR mixed forms, ${ambiguityChoices} ambiguity choice round trips`);
 }

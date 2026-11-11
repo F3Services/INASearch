@@ -24,6 +24,29 @@
     arrivals.get(id)?.forEach(resolve => resolve());
     arrivals.delete(id);
   }
+  function encodeQueryFragment(query) {
+    const value = String(query ?? "");
+    const compact = value.trim().replace(/\b(?:subpart)\s+([A-Z0-9-]+)$/i, ".$1").replace(/\s*U\.?\s*S\.?\s*C\.?\s*/gi, "usc").replace(/\s*C\.?\s*F\.?\s*R\.?\s*/gi, "cfr").replace(/\s*I\.?\s*N\.?\s*A\.?\s*/gi, "ina").replace(/§+\s*/g, "").replace(/\s+(?=[.(])/g, "");
+    if (/^(?:(?:ina)?\d+[a-z]*|\d+usc\d+[a-z0-9-]*|\d+cfr\d+(?:\.(?:\d+[a-z]*|[A-Z]))?)(?:\([a-z0-9]+\))*$/i.test(compact) && !/\s{2}|[\t\n]/.test(value) && (!/\s/.test(value) || /(?:ina|usc|cfr)/i.test(compact))) return `#${compact}`;
+    // Leave grammar punctuation readable; encode only characters that change a URL fragment.
+    return `#search/3/${encodeURIComponent(value).replace(/%3A/gi, ":").replace(/%2C/gi, ",").replace(/%2F/gi, "/").replace(/%3D/gi, "=")}`;
+  }
+  function decodeLocation(locationLike = {}, fallback = "", fallbackVersion = 3) {
+    const migrate = (query, version) => globalThis.INA_SEARCH_COMMAND?.migrateQuery?.(query, version) ?? query;
+    const hash = String(locationLike.hash || "").replace(/^#/, "");
+    const parameters = new URLSearchParams(String(locationLike.search || ""));
+    if (/^\/?notes(?:$|\/)/i.test(hash)) return { recognized: true, query: "in:notes", source: "fragment" };
+    if (/^search\//i.test(hash)) {
+      const match = /^search\/(\d+)\/(.*)$/s.exec(hash);
+      if (!match || ![1, 2, 3].includes(Number(match[1]))) return { recognized: true, query: "", error: "This search link uses an unsupported query version." };
+      try { return { recognized: true, query: migrate(decodeURIComponent(match[2]), Number(match[1])), source: "fragment" }; }
+      catch { return { recognized: true, query: "", error: "This search link contains invalid URL encoding." }; }
+    }
+    if (/^(?:(?:ina)?\d+[a-z]*|\d+usc\d+[a-z0-9-]*|\d+cfr\d+(?:\.(?:\d+[a-z]*|[A-Z]))?)(?:\([a-z0-9]+\))*$/i.test(hash)) return { recognized: true, query: hash, source: "fragment" };
+    if (parameters.has("q")) return { recognized: true, query: migrate(String(parameters.get("q") || ""), Number(parameters.get("qv")) || 1), source: "query" };
+    if (parameters.get("view") === "notes") return { recognized: true, query: "in:notes", source: "query" };
+    return { recognized: false, query: migrate(String(fallback || ""), fallbackVersion), source: "default" };
+  }
   const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   function hierarchyRowHtml({ id, citation, label, size, expandable = true, expanded = false, children = "", interactiveLabel = false, navigationLabel = citation }) {
     const toggle = expandable
@@ -96,10 +119,10 @@
     };
     const cachedProfile = window.INA_SEARCH_OPENING_PROFILE_READY ? await window.INA_SEARCH_OPENING_PROFILE_READY : (await window.INA_SEARCH_STARTUP_SNAPSHOT_READY)?.profile;
     if (window.INA_SEARCH_OPENING_VIEW_RENDERED) return;
-    const parameters = new URLSearchParams(window.location?.search || "");
     const profile = cachedProfile?.vault?.profile || window.INA_SEARCH_PROFILE;
-    if (!parameters.has("q") && (parameters.get("view") === "notes" || /^#\/?notes(?:\b|\/)/i.test(window.location?.hash || ""))) return;
-    const query = parameters.has("q") ? parameters.get("q") : profile?.preferences?.defaultStartupQuery || "";
+    const decoded = decodeLocation(window.location, profile?.preferences?.defaultStartupQuery || "", profile?.queryVersion || 2);
+    if (decoded.error) return;
+    const query = decoded.query;
     if (String(query || "").trim() || !data) return;
     const system = profile?.preferences?.statutoryNavigationSystem === "usc" ? "usc" : "ina";
     const escape = escapeHtml;
@@ -296,5 +319,5 @@
     window.INA_SEARCH_MARK_PERFORMANCE?.("opening-content-ready", { chunks: requested?.length ?? record.chunks.length, source: "indexeddb" });
     return corpus;
   }
-  globalThis.INASearchStartup = Object.freeze({ register, waitForData, decode, openingChunks, openCachedCorpus, showOpeningIndex, hierarchyRowHtml, adoptOpeningIndex });
+  globalThis.INASearchStartup = Object.freeze({ register, waitForData, decode, decodeLocation, encodeQueryFragment, openingChunks, openCachedCorpus, showOpeningIndex, hierarchyRowHtml, adoptOpeningIndex });
 })();

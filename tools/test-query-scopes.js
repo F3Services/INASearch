@@ -23,7 +23,7 @@ const unicodeText = '— Café,  oﬃce  ½ 𐐀 president; PRESIDENT.';
 const unicodeCorpus = structuredClone(corpus);
 unicodeCorpus.title8.sections[0].body = [{label:'a',text:unicodeText}];
 const unicodeProjection = occurrence.buildProjection(unicodeCorpus);
-for (const [input, expected] of [['cafe',['Café']],['f',['f','ﬃ']],['"1 2"',['½']],['president',['president','PRESIDENT']],['𐐀',['𐐀']]]) {
+for (const [input, expected] of [['cafe',['Café']],['f',['f','ﬃ']],['"1 2"',[]],['president',['president','PRESIDENT']],['𐐀',['𐐀']]]) {
   const ast = command.parseCommand(input);
   const result = query.search(unicodeProjection, ast, {plan:{branches:[{kind:'law',scopes:[{valid:true,family:'usc',sectionIds:new Set(['8-1227']),pathsBySection:new Map()}]}],citationScopes:[]}});
   assert.equal(result.totalOccurrences,expected.length,input);
@@ -47,9 +47,9 @@ for(const input of ['in:237 cites:212','cites:212 in:237','in:237  cites:212','i
   const result=run(input);assert.equal(result.totalOccurrences,1,input);assert.equal(rows(result)[0].recordId,'8-1227');assert.deepEqual(rows(result)[0].path,['a','1']);
 }
 assert.equal(run('in:237(a)(2) cites:212').totalOccurrences,0);
-assert.equal(run('in:8cfr cites:212 president').totalOccurrences,1,'CFR body evidence must participate');
+assert.equal(run('in:8cfr cites:212 president').totalOccurrences,2,'CFR body evidence must participate');
 assert.equal(run('in:237 cites:212 another').totalOccurrences,0);
-assert.equal(run('in:237 cites:212 another common:section').totalOccurrences,1);
+assert.equal(run('in:237 cites:212 another common:section').totalOccurrences,2);
 assert.equal(run('in:237(a)(1) cites:212 another common:section').totalOccurrences,0,'Common must not expand source scope');
 for(const needle of ['Creditneedle','Editorialneedle','Footnoteneedle','Cfreditorialneedle']) {assert.equal(run(needle).totalOccurrences,0);assert.equal(run(`in:annotations ${needle}`).totalOccurrences,needle==='Editorialneedle'?2:1);}
 assert.equal(run('Ordinaryfootneedle').totalOccurrences,1);
@@ -60,7 +60,7 @@ assert.equal(run('in:237 president').totalOccurrences,2);
 assert.equal(run('in:237 president',personal).totalOccurrences,2,'Highlight must not alter default counts');
 assert.equal(run('in:237 in:highlights president',personal).totalOccurrences,1);
 assert.equal(run('in:237 in:highlights another',personal).totalOccurrences,0,'Sibling highlight must not qualify');
-assert.equal(run('in:237 in:highlights another common:section',personal).totalOccurrences,1);
+assert.equal(run('in:237 in:highlights another common:section',personal).totalOccurrences,0);
 assert.equal(run('in:237(a)(2) in:highlights another common:section',personal).totalOccurrences,0);
 assert.equal(run('in:highlights-exact president',personal).totalOccurrences,0);
 assert.equal(run('in:highlights-exact waive',personal).totalOccurrences,1);

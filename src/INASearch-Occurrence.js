@@ -21,7 +21,7 @@
   const SCHEMA_VERSION = 2;
   // Child insertion boundaries change fragment order and source ranges.
   const PERSISTED_PROJECTION_SCHEMA_VERSION = 3;
-  const SEARCH_ALGORITHM_VERSION = `occurrence-${SCHEMA_VERSION}-scopes-10`;
+  const SEARCH_ALGORITHM_VERSION = `occurrence-${SCHEMA_VERSION}-expression-11`;
   const DEFAULT_SLICE_MS = 8;
   const STATUTE_DEPTHS = Object.freeze({
     section: 0, subsection: 1, paragraph: 2, subparagraph: 3, clause: 4,
@@ -1028,84 +1028,31 @@
     }
   }
 
-  function tokenizeQuery(input) {
-    const source = String(input || ""), tokens = [];
-    let index = 0;
-    while (index < source.length) {
-      if (/\s/.test(source[index])) { index += 1; continue; }
-      if (source[index] === "(" || source[index] === ")") { tokens.push({ type: source[index], value: source[index] }); index += 1; continue; }
-      if (source[index] === '"') {
-        const start = index++;
-        let value = "", closed = false;
-        while (index < source.length) {
-          const character = source[index++];
-          if (character === "\\" && index < source.length) value += source[index++];
-          else if (character === '"') { closed = true; break; }
-          else value += character;
-        }
-        tokens.push({ type: "atom", value, phrase: true, start, closed });
-        continue;
-      }
-      const start = index;
-      let value = "", escaped = false;
-      while (index < source.length && !/[\s()]/.test(source[index])) {
-        if (source[index] === "\\" && index + 1 < source.length) { escaped = true; index += 1; value += source[index++]; }
-        else value += source[index++];
-      }
-      tokens.push(!escaped && /^OR$/i.test(value) ? { type: "or", value } : !escaped && /^NOT$/i.test(value) ? { type: "not", value } : { type: "atom", value, phrase: false, start, closed: true });
-    }
-    return tokens;
-  }
-
   function compileQuery(input) {
     if (input && typeof input === "object" && Array.isArray(input.clauses) && Array.isArray(input.atoms) && input.atoms.every(atom => typeof atom?.normalized === "string")) return input;
-    if (input && typeof input === "object" && Array.isArray(input.clauses)) return compileAst(input);
-    const source = String(input || ""), tokens = tokenizeQuery(source), rawClauses = [];
-    let index = 0;
-    const atomAt = token => {
-      if (token?.type !== "atom") throw new SyntaxError("Expected a search term.");
-      const normalized = normalizeText(token.value);
-      if (!normalized) throw new SyntaxError("Search terms must contain a letter or number.");
-      return { text: token.value, normalized, phrase: Boolean(token.phrase) };
-    };
-    while (index < tokens.length) {
-      const token = tokens[index];
-      if (token.type === ")") throw new SyntaxError("Unexpected closing parenthesis.");
-      if (token.type === "or") throw new SyntaxError("OR must appear between search terms.");
-      if (token.type === "not") throw new SyntaxError("NOT is not supported; use positive terms and flat OR alternatives.");
-      if (token.type === "(") {
-        index += 1;
-        const alternatives = [];
-        let needsAtom = true;
-        while (index < tokens.length && tokens[index].type !== ")") {
-          if (tokens[index].type === "(") throw new SyntaxError("Nested search groups are not supported.");
-          if (tokens[index].type === "not") throw new SyntaxError("NOT is not supported; use positive terms and flat OR alternatives.");
-          if (tokens[index].type === "or") {
-            if (needsAtom) throw new SyntaxError("OR must appear between search terms.");
-            needsAtom = true;
-            index += 1;
-            continue;
+    if (input?.expression) {
+      const atoms = [], nodes = new Map();
+      const visit = node => {
+        if (node.type === "atom") {
+          const key = JSON.stringify([node.mode || "substring", node.kind, node.value]);
+          if (!nodes.has(key)) {
+            const index = atoms.length;
+            nodes.set(key, index);
+            atoms.push({index, text: node.value, normalized: normalizeText(node.value), phrase: node.kind === "phrase", mode: node.mode || "substring", clauseIndexes: [index]});
           }
-          alternatives.push(atomAt(tokens[index++]));
-          needsAtom = false;
+          return {...node, atomIndex:nodes.get(key)};
         }
-        if (tokens[index]?.type !== ")") throw new SyntaxError("Search group is missing a closing parenthesis.");
-        if (needsAtom && alternatives.length) throw new SyntaxError("OR must be followed by a search term.");
-        index += 1;
-        if (!alternatives.length) throw new SyntaxError("Search groups cannot be empty.");
-        rawClauses.push({ alternatives });
-        continue;
-      }
-      const alternatives = [atomAt(token)];
-      index += 1;
-      while (tokens[index]?.type === "or") {
-        index += 1;
-        if (tokens[index]?.type !== "atom") throw new SyntaxError("OR must be followed by a search term.");
-        alternatives.push(atomAt(tokens[index++]));
-      }
-      rawClauses.push({ alternatives });
+        return {...node, ...(node.children ? {children:node.children.map(visit)} : {}), ...(node.child ? {child:visit(node.child)} : {})};
+      };
+      const expression = visit(input.expression);
+      return {schemaVersion:3,type:input.type,input:input.input,common:input.common,scope:input.scope,source:input.source || input.input || "", expression,atoms,clauses:atoms.map(atom=>({index:atom.index,alternatives:[atom.index]}))};
     }
-    return compileAst({ source, clauses: rawClauses });
+    if (input && typeof input === "object" && Array.isArray(input.clauses)) return compileAst(input);
+    const parser=typeof module==="object" && module.exports ? require("./INASearch-Command") : globalThis.INA_SEARCH_COMMAND;
+    if(!parser)throw new Error("The shared command parser is unavailable.");
+    const parsed=parser.parseCommand(String(input || ""));
+    if(!parsed.ok)throw new SyntaxError(parsed.errors?.[0]?.message || "Invalid search expression.");
+    return compileQuery(parsed);
   }
 
   function compileAst(input) {
@@ -1116,12 +1063,13 @@
         const atomValue = typeof sourceAtom === "string" ? { text: sourceAtom } : sourceAtom || {};
         const sourceText = atomValue.normalized || atomValue.text || atomValue.value;
         const normalized = normalizeText(sourceText);
-        if (!normalized || seen.has(normalized)) continue;
-        seen.add(normalized);
-        let atomIndex = atomIndexes.get(normalized);
+        if ((!normalized && !(atomValue.kind === "phrase" && String(sourceText).length)) || seen.has(JSON.stringify([normalized,atomValue.kind,sourceText]))) continue;
+        seen.add(JSON.stringify([normalized,atomValue.kind,sourceText]));
+        const atomKey=JSON.stringify([normalized,atomValue.kind,atomValue.kind==="phrase"?sourceText:""]);
+        let atomIndex = atomIndexes.get(atomKey);
         if (atomIndex === undefined) {
           atomIndex = atoms.length;
-          atomIndexes.set(normalized, atomIndex);
+          atomIndexes.set(atomKey, atomIndex);
           atoms.push({ index: atomIndex, text: String(atomValue.text || atomValue.value || atomValue.normalized || ""), normalized, phrase: Boolean(atomValue.phrase || atomValue.kind === "phrase"), clauseIndexes: [] });
         }
         alternatives.push(atomIndex);
@@ -1443,7 +1391,21 @@
     return result;
   }
 
+  let queryEvaluator = null;
+  function registerQueryEvaluator(evaluator) { queryEvaluator = evaluator; }
+  function needsQueryEvaluator(query) {
+    if(!query?.expression)return false;
+    const complex=node=>node.type==="atom" ? node.kind==="phrase" || node.mode==="word" : node.type!=="and" || node.children.some(complex);
+    return complex(query.expression) || Object.values(query.common?.levels || {}).some(value=>value!=="deepest");
+  }
+  function expressionEvaluator() {
+    if(!queryEvaluator && typeof module==="object" && module.exports)queryEvaluator=require("./INASearch-Query");
+    if(!queryEvaluator)throw new Error("The structured query evaluator is unavailable.");
+    return queryEvaluator;
+  }
   function search(projection, query, options = {}) {
+    if(typeof query==="string")query=compileQuery(query);
+    if(needsQueryEvaluator(query) || query?.expression && (options.common || options.commonDepth))return expressionEvaluator().search(projection,query,optionsForCommand(query,options));
     options = optionsForCommand(query, options);
     const started = now(), compiled = compileQuery(query), state = createScanState(projection, compiled, options), scanStarted = now();
     throwIfCancelled(options);
@@ -1455,6 +1417,8 @@
   }
 
   async function searchAsync(projection, query, options = {}) {
+    if(typeof query==="string")query=compileQuery(query);
+    if(needsQueryEvaluator(query) || query?.expression && (options.common || options.commonDepth))return expressionEvaluator().searchAsync(projection,query,optionsForCommand(query,options));
     options = optionsForCommand(query, options);
     const started = now(), compiled = compileQuery(query), state = createScanState(projection, compiled, options), scanStarted = now();
     const sliceMs = Number.isFinite(Number(options.sliceMs)) ? Math.max(0, Number(options.sliceMs)) : DEFAULT_SLICE_MS;
@@ -1669,6 +1633,7 @@
   }
 
   return Object.freeze({
+    registerQueryEvaluator,
     presentation,
     statuteContentParts,
     statutePartFootnotes,
@@ -1678,6 +1643,7 @@
     packedReferences,
     bucketFor,
     searchOptions,
+    makeFragmentFilter,
     citationForFragment,
     readerCommandForFragment,
     SCHEMA_VERSION,

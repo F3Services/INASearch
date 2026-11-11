@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), vm = require("node:vm");
 const functionSource = require("./test-function-source");
 const template = fs.readFileSync(require("node:path").join(__dirname, "../src/INASearch.template.html"), "utf8");
+const readerLayoutHelpers = ["normalizeReaderDisplayPreferences", "footnoteLayoutKey"].map(name => functionSource(template, name)).join("\n") + "\n";
 // Arrival syntax must not choose a reader heading's citation system.
 const headingContext = vm.createContext({
   state: { statuteHierarchyAuthority: "ina" },
@@ -12,7 +13,7 @@ const headingContext = vm.createContext({
   escapeHtml: value => String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
 });
 for (const name of ["uscBase", "statutoryLinksUseIna", "statuteReaderCitationBase"]) {
-  vm.runInContext(functionSource(template, name), headingContext);
+  vm.runInContext(readerLayoutHelpers + functionSource(template, name), headingContext);
 }
 const headingSection = { id: "8-1101", title: 8, section: "1101" };
 const headingMapping = { inaSection: "101", uscSection: "1101" };
@@ -29,7 +30,7 @@ for (const [preference, view, expected] of [
   }
 }
 for (const name of ["legalUnitTriggerHtml", "statuteReaderCitationHtml"]) {
-  vm.runInContext(functionSource(template, name), headingContext);
+  vm.runInContext(readerLayoutHelpers + functionSource(template, name), headingContext);
 }
 const visibleHeading = html => html.replace(/<template>[\s\S]*?<\/template>/g, "").replace(/<[^>]+>/g, "");
 for (const [preference, view, expected] of [
@@ -169,8 +170,8 @@ for (const paneMode of [false, true]) for (const updatesSearch of [undefined, fa
     captureStatuteHistoryPresentation: () => {}, highlightScrolledLegalTarget: (kind, path) => { selection.highlight = Array.from(path); },
     syncMainReaderToolbar: () => {}, requestAnimationFrame: callback => callback()
   });
-  vm.runInContext(functionSource(template, "clearScrolledSearchLocation"), selection);
-  vm.runInContext(functionSource(template, "selectLegalCitationLocation"), selection);
+  vm.runInContext(readerLayoutHelpers + functionSource(template, "clearScrolledSearchLocation"), selection);
+  vm.runInContext(readerLayoutHelpers + functionSource(template, "selectLegalCitationLocation"), selection);
   assert.equal(selection.selectLegalCitationLocation("usc", "s", ["b"]), true);
   const expected = updatesSearch === false ? original : "INA 212(b)";
   assert.equal(pane ? pane.input.value : selection.els.search.value, expected,
@@ -184,7 +185,7 @@ console.log("PASS reader selection search updates: default on, opt out, and inde
 const historyContext = vm.createContext({
   $$: () => [], document: {}, copyPreviewReadingScrollTop: () => 900, updateFocusedPaneHistoryButtons: () => {}
 });
-for (const name of ["focusedPaneHistorySnapshot", "pushFocusedPaneCommandHistory"]) vm.runInContext(functionSource(template, name), historyContext);
+for (const name of ["focusedPaneHistorySnapshot", "pushFocusedPaneCommandHistory"]) vm.runInContext(readerLayoutHelpers + functionSource(template, name), historyContext);
 const historyPane = { entry: { mode: "reader", text: "INA 212(a)", authority: "statute" },
   result: { label: "INA 212(a)", path: ["a"] }, readerState: {}, commandHistory: [], commandHistoryIndex: -1 };
 const firstSelection = historyContext.focusedPaneHistorySnapshot(historyPane);
@@ -224,7 +225,7 @@ for (const paneMode of [false, true]) for (const kind of ["statute", "cfr"]) {
     syncMainReaderToolbar: () => {}, updateStatuteHistoryButtons: () => {}, updateFocusedPaneHistoryButtons: () => {}
   });
   for (const name of ["normalizedStatuteHistoryLocation", "normalizeScrollSearchDepth", "scrollSearchDepthValue", "replaceFocusedCitationSegmentText", "syncSearchToScrolledLegalLocation"]) {
-    vm.runInContext(functionSource(template, name), scope);
+    vm.runInContext(readerLayoutHelpers + functionSource(template, name), scope);
   }
   const originalHistory = JSON.stringify(history);
   scope.document.activeElement = pane ? pane.input : scope.els.search; // Enter can leave the committed input focused.
@@ -278,7 +279,7 @@ const returnScope = vm.createContext({
   applyFocusedPaneCommand: (pane, query) => { openedHistoryQueries.push(query); pane.readerState.scrollSearchLocation = null; return true; },
   updateFocusedPaneHistoryButtons: () => {}, requestAnimationFrame: () => {}
 });
-for (const name of ["focusedPaneHistorySnapshot", "navigateFocusedPaneCommandHistory"]) vm.runInContext(functionSource(template, name), returnScope);
+for (const name of ["focusedPaneHistorySnapshot", "navigateFocusedPaneCommandHistory"]) vm.runInContext(readerLayoutHelpers + functionSource(template, name), returnScope);
 assert.equal(returnScope.navigateFocusedPaneCommandHistory(returnPane, -1), true);
 assert.deepEqual(openedHistoryQueries, ["INA 212(b)"], "Back from a scroll update returns to the last interaction");
 assert.equal(returnPane.commandHistoryIndex, 1, "Returning from live scroll does not consume a history entry");
@@ -305,10 +306,30 @@ returnScope.legalReaderBusy = () => false;
 returnScope.parseCitation = query => ({ label: query });
 returnScope.shareCitationAnchor = (root, citation) => citation;
 returnScope.scrollStatuteAnchorToReadingLine = citation => restoredCitations.push(citation.label);
-vm.runInContext(functionSource(template, "consumeFocusedPaneHistoryRestore"), returnScope);
+vm.runInContext(readerLayoutHelpers + functionSource(template, "consumeFocusedPaneHistoryRestore"), returnScope);
 returnScope.consumeFocusedPaneHistoryRestore(returnPane);
 while (restoreFrames.length) restoreFrames.shift()();
 assert.deepEqual(restoredCitations, ["INA 212(a)"], "Back must position the older interacted citation instead of restoring a scroll-only position");
+
+// Explicit reading-position snapshots override scroll-follow's normal citation
+// restoration and retain their distinct search display and horizontal position.
+restoredCitations.length = 0;
+paneHistory[0] = { command: "INA 212(a)(2)", query: "INA 212", mode: "reader", restoreReadingPosition: true, scrollTop: 1847, scrollLeft: 9 };
+returnPane.commandHistoryIndex = 1;
+returnPane.input = { value: "INA 212(g)" };
+returnPane.readerState.scrollSearchLocation = null;
+returnScope.cancelLegalReaderScroll = () => {};
+returnScope.restoreReaderPositionNotes = () => {};
+returnScope.replaceFocusedCitationSegmentText = () => {};
+returnScope.navigateFocusedPaneCommandHistory(returnPane, -1);
+returnScope.consumeFocusedPaneHistoryRestore(returnPane);
+while (restoreFrames.length) restoreFrames.shift()();
+assert.deepEqual(restoredCitations, [], "Scroll-follow must not replace an explicit departure position with a citation jump");
+assert.equal(returnPane.scrollRoot.scrollTop, 1847);
+assert.equal(returnPane.scrollRoot.scrollLeft, 9);
+assert.equal(returnPane.input.value, "INA 212(a)(2)");
+assert.equal(returnPane.entry.text, "INA 212(a)(2)");
+
 console.log("PASS scroll-search history: return to latest interaction, then earlier interaction");
 
 const installBanners = vm.runInNewContext(`(${functionSource(template, "installCitationBanners")})`, {
@@ -338,7 +359,7 @@ const hoverContext = vm.createContext({
   componentTokens: cfrHierarchy.tokens
 });
 for (const name of ["sameBlockPath", "cfrBodySegments", "cfrSelectionInset"]) {
-  vm.runInContext(functionSource(template, name), hoverContext);
+  vm.runInContext(readerLayoutHelpers + functionSource(template, name), hoverContext);
 }
 const plain = value => JSON.parse(JSON.stringify(value));
 const readerSegments = plain(hoverContext.cfrBodySegments(hoverSection, ""));
@@ -366,7 +387,7 @@ Object.assign(hoverContext, {
   renderCfrStyledRange: (block, start, end) => block.x.slice(start, end), legalAugmentationSlotHtml: () => ""
 });
 for (const name of ["cfrGraphicHtml", "cfrReferenceContext", "legalUnitTriggerHtml", "legalCitationSelectionAttributes", "renderCfrParagraphContents", "renderCfrBlock"]) {
-  vm.runInContext(functionSource(template, name), hoverContext);
+  vm.runInContext(readerLayoutHelpers + functionSource(template, name), hoverContext);
 }
 const clippedChild = hoverContext.renderCfrBlock(hoverSection.blocks[1], [1], "", null, hoverSection, "8 CFR 214.2", null, "", { start: 11, end: 21 });
 assert.match(clippedChild, /^<div[^>]*data-legal-citation-path="\[&quot;a&quot;,&quot;1&quot;,&quot;i&quot;\]"/, "The padding of a split compound child must select that child, rather than its parent");
@@ -413,10 +434,223 @@ const swapScope = vm.createContext({
     ? root === displayReaderRoot ? [readerDisplay] : root === displayPreviewRoot ? [previewDisplay] : [] : [],
   restoreCitationDisplayAnchor() {}
 });
-vm.runInContext(functionSource(template, "swapCitationDisplayFragments"), swapScope);
+vm.runInContext(readerLayoutHelpers + functionSource(template, "swapCitationDisplayFragments"), swapScope);
 for (const authority of ["ina", "usc"]) {
   swapScope.swapCitationDisplayFragments(authority, null);
   assert.equal(readerDisplay.dataset.citationDisplay, authority);
   assert.equal(previewDisplay.dataset.citationDisplay, authority, "A pinned hover preview must follow the reader authority toggle");
 }
 console.log("PASS Follow View swaps: reader and pinned hover preview stay in the same citation system");
+
+
+// A reference jump must retain an arbitrary departure viewport and the input
+// actually visible at click time, independently of the selected citation.
+for (const paneMode of [false, true]) for (const enabled of [undefined, true, false]) {
+  const section = { id: "s", title: 8, section: "1182" };
+  const input = { value: "INA 212(a)(2)" };
+  const pane = paneMode ? { entry: { mode: "reader", text: "INA 212" }, result: { label: "INA 212", path: [] }, input,
+    record: { kind: "usc", item: section }, readerState: {}, scrollRoot: { scrollTop: 1847, scrollLeft: 9 }, commandHistory: [], commandHistoryIndex: -1 } : null;
+  const initial = { view: "reader", kind: "usc", sectionId: "s", path: [], query: "INA 212", displayQuery: "INA 212" };
+  const jump = vm.createContext({
+    state: { query: "INA 212", selected: { kind: "usc", item: section }, statuteHierarchyAuthority: "ina", statuteNavigationLocation: initial,
+      statuteNavigationHistory: [initial], statuteNavigationHistoryIndex: 0, hierarchyExpanded: new Set(), scrollSearchLocation: { path: ["a", "2"] } },
+    captureReaderPositionAnchor: () => null,
+    profile: { preferences: { includeSameSectionJumpsInHistory: enabled } }, els: { search: input, detail: {} },
+    window: { scrollY: 1847, scrollX: 9 }, document: {}, $$: () => [],
+    normCitationPart: value => String(value).toLowerCase(), updateStatuteHistoryButtons() {}, updateFocusedPaneHistoryButtons() {},
+    focusedPaneById: () => pane, copyPreviewReadingScrollTop: value => value ? value.scrollRoot.scrollTop : 1847,
+    parseCitation: query => ({ valid: true, record: { kind: "usc", item: section }, path: query.endsWith("(g)") ? ["g"] : [], label: query }),
+    adoptPromotedNavigationHistory() {}, finishCitationNoteDraft: () => true, formatNavigationCitationLike: (previous, next) => next,
+    renderCitationFeedback() {}, updateSearchSuggestionVisibility() {}, requestAnimationFrame() {}, positionCitationEquivalent() {},
+    applySearchQuery(query) { jump.state.query = query; input.value = query; jump.activateNavigationLocation({ view: "reader", kind: "usc", sectionId: "s", path: ["g"] }); },
+    applyFocusedPaneExplicitCommand(value, query, display, options) {
+      const source = options.historySource || jump.focusedPaneHistorySnapshot(value);
+      value.entry.text = display; value.result = { label: query, path: ["g"] }; input.value = display;
+      jump.pushFocusedPaneCommandHistory(value, source, jump.focusedPaneHistorySnapshot(value)); return true;
+    }
+  });
+  for (const name of ["readerPositionHistorySnapshot", "preserveReaderPositionHistory", "normalizedStatuteHistoryLocation", "sameStatuteHistoryLocation", "captureStatuteHistoryPresentation", "pushStatuteHistoryLocation", "activateNavigationLocation", "focusedPaneHistorySnapshot", "pushFocusedPaneCommandHistory", "applyNavigationQuery"]) vm.runInContext(readerLayoutHelpers + functionSource(template, name), jump);
+  if (pane) { pane.commandHistory = [jump.focusedPaneHistorySnapshot(pane)]; pane.commandHistoryIndex = 0; }
+  assert.equal(jump.applyNavigationQuery("INA 212(g)"), true);
+  const source = pane ? pane.commandHistory[0] : jump.state.statuteNavigationHistory[0];
+  if (enabled !== false) {
+    assert.equal(source.restoreReadingPosition, true, "The outgoing arbitrary position is an explicit history destination");
+    assert.equal(source.scrollTop, 1847);
+    assert.equal(pane ? source.command : source.displayQuery, "INA 212(a)(2)", "Capture the actual scroll-follow input, not the committed citation");
+    assert.equal(source.query, "INA 212", "Restoring display text must retain the whole-section selection without inventing a highlight");
+  } else assert.notEqual(source.restoreReadingPosition, true, "Opting out retains citation-based history");
+  if (!pane && enabled !== false) {
+    const frames = [];
+    Object.assign(jump, {
+      requestAnimationFrame: callback => frames.push(callback),
+      cancelMainSearchHistoryEdit() {}, cancelLegalReaderScroll() {}, restoreReaderPositionNotes() {},
+      legalReaderScrollRequest: () => ({}), legalReaderScrollRequestIsCurrent: () => true,
+      syncStatuteNavigationOffset() {}, syncMainReaderToolbar() {}, legalReaderBusy: () => false,
+      mainLiveReturnLocation: () => null,
+      scrollToRenderedStatuteTarget: () => { jump.window.scrollY = 8000; },
+      scrollToRenderedCfrTarget: () => assert.fail("Statute history cannot scroll the CFR reader")
+    });
+    jump.window.scrollTo = ({ top, left = 0 }) => { jump.window.scrollY = top; jump.window.scrollX = left; };
+    for (const name of ["restoreMainReaderHistoryLocation", "consumeMainReaderHistoryRestore", "navigateStatuteHistory"]) vm.runInContext(readerLayoutHelpers + functionSource(template, name), jump);
+    jump.window.scrollY = 8000;
+    assert.equal(jump.navigateStatuteHistory(-1), true);
+    while (frames.length) frames.shift()();
+    assert.equal(jump.window.scrollY, 1847, "Back restores the captured departure viewport");
+    assert.equal(input.value, "INA 212(a)(2)", "Back restores the captured display without using it as the selected destination");
+    assert.equal(jump.navigateStatuteHistory(1), true);
+    while (frames.length) frames.shift()();
+    assert.equal(jump.window.scrollY, 8000, "Forward follows the original reference destination");
+    assert.equal(jump.navigateStatuteHistory(-1), true);
+    while (frames.length) frames.shift()();
+    jump.applyNavigationQuery("INA 212(g)");
+    assert.equal(jump.state.statuteNavigationHistory.length, 2, "A jump after Back replaces the obsolete forward branch");
+    assert.equal(jump.state.statuteNavigationHistoryIndex, 1);
+  }
+}
+console.log("PASS same-section departure history: arbitrary viewport, click-time input, pane isolation and opt-out");
+
+
+// Exact departure restoration must wait for lazy layout and must not treat the
+// saved input citation as a new request to scroll to that citation.
+for (const delayed of [false, true]) {
+  const frames = [], opened = [], positions = [];
+  let busy = delayed;
+  const departure = { view: "reader", kind: "usc", sectionId: "s", path: [], query: "INA 212", displayQuery: "INA 212(a)(2)", restoreReadingPosition: true, scrollTop: 1847, scrollLeft: 9 };
+  const scope = vm.createContext({
+    state: { statuteNavigationLocation: { ...departure }, statuteNavigationHistory: [departure], statuteNavigationHistoryIndex: 0 },
+    els: { search: { value: "INA 212(g)" }, detail: {} },
+    profile: { preferences: {} },
+    window: { scrollTo: position => positions.push(position) },
+    cancelMainSearchHistoryEdit() {}, cancelLegalReaderScroll() {}, restoreReaderPositionNotes() {}, legalReaderScrollRequest: () => ({ root: "main" }), legalReaderScrollRequestIsCurrent: () => true,
+    applySearchQuery: query => opened.push(query), renderCitationFeedback() {}, syncStatuteNavigationOffset() {},
+    scrollToRenderedStatuteTarget: () => assert.fail("Exact-position Back must bypass citation scrolling"),
+    scrollToRenderedCfrTarget: () => assert.fail("Exact-position Back must bypass citation scrolling"),
+    syncMainReaderToolbar() {}, updateStatuteHistoryButtons() {}, sameStatuteHistoryLocation: (a,b) => a.sectionId === b.sectionId,
+    requestAnimationFrame: callback => frames.push(callback), legalReaderBusy: () => busy
+  });
+  for (const name of ["restoreMainReaderHistoryLocation", "consumeMainReaderHistoryRestore"]) vm.runInContext(readerLayoutHelpers + functionSource(template, name), scope);
+  scope.restoreMainReaderHistoryLocation(departure);
+  while (frames.length) frames.shift()();
+  assert.deepEqual(opened, ["INA 212"], "Render the selected section, not the saved scroll-follow text");
+  assert.equal(scope.els.search.value, "INA 212(a)(2)");
+  if (delayed) { assert.equal(positions.length, 0); busy = false; scope.consumeMainReaderHistoryRestore(); }
+  assert.deepEqual(JSON.parse(JSON.stringify(positions)), [{ top: 1847, left: 9, behavior: "instant" }]);
+  assert.equal(scope.state.restoringLegalHistory, false);
+}
+console.log("PASS exact main history restoration: saved display, unchanged selection, lazy layout and no citation scroll");
+
+// Position-only footnote visits share legal identity. Distinct viewports must
+// survive deduplication, including a branch after Back.
+for (const paneMode of [false, true]) for (const enabled of [true, false]) {
+  const input = { value: "INA 212(a)(2)" };
+  const main = { scrollY: 1800, scrollX: 11 };
+  const root = { scrollTop: 1800, scrollLeft: 11 };
+  const pane = paneMode ? { entry: { mode: "reader", text: "INA 212" }, input, result: { label: "INA 212", path: [] }, readerState: {}, scrollRoot: root,
+    commandHistory: [], commandHistoryIndex: 0, detail: {} } : null;
+  const initial = { view: "reader", kind: "usc", sectionId: "s", path: [], query: "INA 212", displayQuery: "INA 212" };
+  const scope = vm.createContext({
+    state: { statuteNavigationLocation: initial, statuteNavigationHistory: [initial], statuteNavigationHistoryIndex: 0, focusedPaneContext: pane },
+    captureReaderPositionAnchor: () => null,
+    profile: { preferences: { includeSameSectionJumpsInHistory: enabled } }, els: { search: input, detail: {} }, window: main, document: {},
+    $$: () => [], copyPreviewReadingScrollTop: value => value ? value.scrollRoot.scrollTop : main.scrollY,
+    normCitationPart: value => String(value).toLowerCase(), adoptPromotedNavigationHistory() {}, updateStatuteHistoryButtons() {}, updateFocusedPaneHistoryButtons() {},
+    clearScrolledSearchLocation() {}, materializeStatuteNotes() {},
+    scrollStatuteAnchorToReadingLine(target, instant) { if (enabled) assert.equal(instant, true); if (pane) root.scrollTop = target.top; else main.scrollY = target.top; }
+  });
+  for (const name of ["readerPositionHistorySnapshot", "preserveReaderPositionHistory", "focusedPaneHistorySnapshot", "pushFocusedPaneCommandHistory", "sameStatuteHistoryLocation", "pushStatuteHistoryLocation", "revealStatuteNoteTarget"]) vm.runInContext(readerLayoutHelpers + functionSource(template, name), scope);
+  if (pane) pane.commandHistory = [scope.focusedPaneHistorySnapshot(pane)];
+  const target = top => ({ top, parentElement: null, focus() {}, matches: () => false });
+  scope.revealStatuteNoteTarget(target(20000), { id: "second-marker" }, true);
+  scope.revealStatuteNoteTarget(target(21000), { id: "second-marker" }, true);
+  const history = pane ? pane.commandHistory : scope.state.statuteNavigationHistory;
+  assert.equal(history.length, enabled ? 3 : 1, "Two footnote jumps retain both positions only when enabled");
+  if (enabled) {
+    assert.deepEqual(Array.from(history, entry => entry.scrollTop), [1800, 20000, 21000]);
+    assert.equal(pane ? history[0].command : history[0].displayQuery, "INA 212(a)(2)");
+    if (pane) pane.commandHistoryIndex = 1; else { scope.state.statuteNavigationHistoryIndex = 1; scope.state.statuteNavigationLocation = history[1]; }
+    if (pane) root.scrollTop = 20000; else main.scrollY = 20000;
+    scope.revealStatuteNoteTarget(target(22000), { id: "first-marker" }, true);
+    assert.equal(history.at(-1).scrollTop, 21000, "The previous array remains a frozen branch");
+    const branched = pane ? pane.commandHistory : scope.state.statuteNavigationHistory;
+    assert.deepEqual(Array.from(branched, entry => entry.scrollTop), [1800, 20000, 22000]);
+  }
+}
+console.log("PASS footnote history: independent main/pane positions, repeated visits, branching and setting off");
+
+
+const expandedNote = { id: "statute-note-source", tagName: "DETAILS", open: true };
+const disclosureHistory = vm.createContext({ profile: { preferences: {} }, captureReaderPositionAnchor: () => null, state: { statuteNavigationLocation: { view: "reader", path: [], query: "INA 212" } },
+  els: { search: { value: "INA 212" }, detail: {} }, window: { scrollY: 21000, scrollX: 0 },
+  $$: selector => selector === "details[open][id]" ? [expandedNote] : [] });
+vm.runInContext(readerLayoutHelpers + functionSource(template, "readerPositionHistorySnapshot"), disclosureHistory);
+assert.deepEqual(Array.from(disclosureHistory.readerPositionHistorySnapshot().openNoteIds || []), ["statute-note-source"],
+  "A footnote destination must reopen its source note before replaying saved scroll coordinates after a later render");
+
+expandedNote.open = false;
+const supplements = { tagName: "DETAILS", open: false };
+expandedNote.parentElement = supplements;
+disclosureHistory.$$ = selector => selector === "details[id]" ? [expandedNote] : [];
+disclosureHistory.materializeStatuteNotes = () => assert(expandedNote.open && supplements.open, "Open every ancestor before materializing a restored source note");
+vm.runInContext(readerLayoutHelpers + functionSource(template, "restoreReaderPositionNotes"), disclosureHistory);
+disclosureHistory.restoreReaderPositionNotes({ openNoteIds: ["statute-note-source"] }, {});
+assert(expandedNote.open && supplements.open);
+console.log("PASS position-history note disclosure restoration before lazy materialization");
+
+
+// Typing a new command while an exact history restore waits for a lazy reader
+// must release the restoration guard when that reader's job is cancelled.
+const cancelledReader = {}, cancelledJob = { cancelled: false };
+const interruptedHistory = vm.createContext({ state: { pendingMainReaderHistoryRestore: { location: {} }, restoringLegalHistory: true, focusedCitationPanes: [] },
+  els: { detail: cancelledReader }, legalReaderJobs: new WeakMap([[cancelledReader, cancelledJob]]), invalidatePaneSearchWork() {} });
+vm.runInContext(readerLayoutHelpers + functionSource(template, "invalidateMainSearchWork"), interruptedHistory);
+interruptedHistory.invalidateMainSearchWork();
+assert.equal(cancelledJob.cancelled, true);
+assert.equal(interruptedHistory.state.pendingMainReaderHistoryRestore, null, "Cancelled lazy work must not retain a stale exact-position restore");
+assert.equal(interruptedHistory.state.restoringLegalHistory, false, "A replacement small reader must be able to scroll to its citation");
+console.log("PASS interrupted history restoration releases stale pending position and scrolling guard");
+
+// Citation jumps frame the whole legal unit, including descendant paragraphs.
+// Reverting to unconditional top-offset alignment must fail these checks.
+for (const paneMode of [false, true]) {
+  let unitHeight = 200, unitTop = 1000, selection = null, section = false, searchHit = false;
+  const scrollRoot = { scrollTop: 300, scrollLeft: 12, scrollTo({ top }) { this.scrollTop = top; } };
+  const main = { scrollY: 300, scrollX: 12, scrollTo({ top }) { this.scrollY = top; } };
+  const currentTop = () => paneMode ? scrollRoot.scrollTop : main.scrollY;
+  const rect = () => ({ top: unitTop - currentTop(), height: unitHeight });
+  const unit = { dataset: { legalCitationSelect: 'usc', legalCitationPath: '["a"]' }, getBoundingClientRect: rect };
+  const anchor = { isConnected: true, getBoundingClientRect: () => ({ top: rect().top + (section ? 0 : 10), height: 20 }),
+    matches: selector => selector.includes('data-statute-start') ? section : searchHit };
+  const scope = vm.createContext({
+    state: {}, window: main, profile: { preferences: { pageViewOffsetPercent: 25 } },
+    focusedPaneById: () => paneMode ? { scrollRoot } : null,
+    statuteReadingLine: (percent = 25) => 100 + 600 * percent / 100,
+    legalCitationSelectionForElement: () => selection,
+    animatedCitationJumpsEnabled: () => true, cancelLegalReaderScroll() {},
+    animateLegalReaderScroll(root, top, left, done) { root.scrollTo({ top, left }); done(); }
+  });
+  for (const name of ['statuteJumpLine', 'scrollStatuteAnchorToReadingLine']) vm.runInContext(functionSource(template, name), scope);
+  selection = unit;
+  scope.scrollStatuteAnchorToReadingLine(anchor);
+  assert.equal(currentTop(), 700, 'A fitting citation must center its whole unit, not its first line');
+  unitHeight = 600;
+  scope.scrollStatuteAnchorToReadingLine(anchor, true);
+  assert.equal(currentTop(), 900, 'An exactly fitting citation must center in the usable viewport');
+  unitHeight = 601;
+  scope.scrollStatuteAnchorToReadingLine(anchor, true);
+  assert.equal(currentTop(), 760, 'An oversized citation retains the existing anchor offset');
+  const subtree = { dataset: { legalCitationPath: '["a"]' }, getBoundingClientRect: rect };
+  selection = { dataset: { legalCitationSelect: 'cfr', legalCitationPath: '["a"]' }, closest: () => subtree,
+    getBoundingClientRect: () => ({ top: rect().top + 10, height: 20 }) };
+  scope.scrollStatuteAnchorToReadingLine(anchor, true);
+  assert.equal(currentTop(), 760, 'A short CFR opening row must not conceal an oversized subtree');
+  unitHeight = 200;
+  scope.scrollStatuteAnchorToReadingLine(anchor, true);
+  assert.equal(currentTop(), 700, 'A fitting CFR subtree centers including its continuation rows');
+  section = true;
+  scope.scrollStatuteAnchorToReadingLine(anchor, true);
+  assert.equal(currentTop(), 900, 'Whole sections align to the top of the usable view regardless of their height');
+  section = false; searchHit = true;
+  scope.scrollStatuteAnchorToReadingLine(anchor, true);
+  assert.equal(currentTop(), 760, 'Text search retains its matching-term offset');
+}
+console.log('PASS citation jump framing: short, exact-fit, oversized, CFR subtrees, sections, main and split panes');

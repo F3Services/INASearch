@@ -69,7 +69,7 @@ const secondOrigin = { id: "pane-two-second-marker" };
 const localReturn = { dataset: {}, setAttribute(name, value) { this[name] = value; } };
 const excerptEntry = { tagName: "LI", dataset: {}, parentElement: null,
   matches: selector => selector.split(/,\s*/).includes(".legal-reference-preview-footnotes li"), focus() {} };
-const navigation = vm.createContext({ els: { detail: {} }, $$: () => [localReturn], materializeStatuteNotes() {}, scrollStatuteAnchorToReadingLine() {} });
+const navigation = vm.createContext({ inlineFootnoteSources: new WeakMap(), els: { detail: {} }, $$: () => [localReturn], materializeStatuteNotes() {}, scrollStatuteAnchorToReadingLine() {} });
 vm.runInContext(functionSource(template, "revealStatuteNoteTarget"), navigation);
 navigation.revealStatuteNoteTarget(excerptEntry, secondOrigin);
 assert.equal(excerptEntry.dataset.houseFootnoteActiveReference, secondOrigin.id,

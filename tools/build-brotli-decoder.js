@@ -21,7 +21,7 @@ const digest = file => crypto.createHash("sha256").update(fs.readFileSync(path.j
 const lock = fs.readFileSync(path.join(root, "tools/brotli-decoder/Cargo.lock"), "utf8");
 const rustCrates = [...lock.matchAll(/\[\[package\]\]\nname = "([^"]+)"\nversion = "([^"]+)"(?:\nsource = "([^"]+)"\nchecksum = "([^"]+)")?/g)]
   .filter(match => match[3]).map(match => ({ name: match[1], version: match[2], checksum: match[4] }));
-const manifest = { schemaVersion: 1, decoder: "brotli-decompressor", version: "5.0.3", wasmBindgen: bindings, rust, features: ["std"], unsafeFeatures: false, outputLimitBytes: 67108864, memoryLimitBytes: 268435456,
+const manifest = { schemaVersion: 1, decoder: "brotli-decompressor", version: "6.2.0", wasmBindgen: bindings, rust, features: ["std"], unsafeFeatures: false, outputLimitBytes: 67108864, memoryLimitBytes: 268435456,
   files: Object.fromEntries(["decoder.js", "decoder_bg.wasm"].map(name => [name, digest(`src/brotli/${name}`)])),
   sources: Object.fromEntries(["tools/brotli-decoder/Cargo.toml", "tools/brotli-decoder/Cargo.lock", "tools/brotli-decoder/src/lib.rs", "tools/build-brotli-decoder.js"].map(name => [name, digest(name)])), rustCrates };
 fs.writeFileSync(path.join(root, "src/brotli/manifest.json"), JSON.stringify(manifest, null, 2) + "\n");

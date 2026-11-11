@@ -212,7 +212,9 @@ async function main() {
   assert.strictEqual(shared.searchIndexes.size, 1, "A built projection was not persisted.");
   assert.strictEqual(shared.corpusWrites, 1, "The embedded baseline was not persisted independently of updater settings.");
 
-  cold.send({ type: "search", sessionId: "ordinary", generation: 1, requestId: "ordinary-1", query: require("../src/INASearch-Command").parseCommand("alpha"), options: { authorities: ["ina"], plan: { branches: [{ kind: "law", scopes: [] }], citationScopes: [] } } });
+  const ordinaryAst = require("../src/INASearch-Command").parseCommand("alpha");
+  const applicationOptions = { authorities: ["ina"], contentKind: "law", plan: { queryVersion: 3, expression: ordinaryAst.expression, branches: undefined } };
+  cold.send({ type: "search", sessionId: "ordinary", generation: 1, requestId: "ordinary-1", query: ordinaryAst, options: applicationOptions });
   const search = await cold.waitFor(message => message.type === "search-result" && message.sessionId === "ordinary");
   assert(search.result.totalOccurrences > 0, "The worker returned no ordinary legal-text hits.");
   cold.send({ type: "materialize", pageId: "ordinary-page", requestId: search.result.requestId, options: { sectionId: search.result.sections[0].id, start: 0, limit: 1 } });
@@ -226,10 +228,28 @@ async function main() {
   const structured = await cold.waitFor(message => message.type === "search-result" && message.sessionId === "structured");
   const projection = require("../src/INASearch-Occurrence").buildProjection(corpus);
   const fallback = require("../src/INASearch-Query").search(projection, ast, structuredOptions);
-  assert.strictEqual(structured.result.totalOccurrences, 1, "Independent source and cited-target constraints lost packed references during asynchronous indexing.");
+  assert.strictEqual(structured.result.totalOccurrences, 2, "The cited reference and text requirement must both contribute their own source occurrence.");
   cold.send({ type: "materialize", pageId: "structured-page", requestId: structured.result.requestId, options: { start: 0, limit: 10 } });
   const structuredPage = await cold.waitFor(message => message.type === "page-result" && message.pageId === "structured-page");
   assert.deepStrictEqual(structuredPage.page.rows, fallback.materializeOccurrences({limit:10}).rows, "Worker/fallback structured results differ.");
+  const structuredText = corpus.title8.sections[0].body[0].text;
+  const evidenceSpans = structuredPage.page.rows.map(row => {
+    assert.strictEqual(row.recordId, "8-1101", "Evidence escaped the source section.");
+    assert.deepStrictEqual(row.path, ["a"], "Evidence lost its precise source provision.");
+    return [row.snippet.matchStart, row.snippet.matchEnd, structuredText.slice(row.snippet.matchStart, row.snippet.matchEnd)];
+  }).sort((a,b) => a[0]-b[0]);
+  assert.deepStrictEqual(evidenceSpans, ["8 U.S.C. 1182", "alpha"].map(text => [structuredText.indexOf(text), structuredText.indexOf(text)+text.length, text]), "Worker results lost or conflated citation and text spans.");
+  const ordinaryFallback = await require("../src/INASearch-Query").searchAsync(projection, ordinaryAst, applicationOptions);
+  assert.deepStrictEqual(page.page.rows, ordinaryFallback.materializeOccurrences({sectionId:search.result.sections[0].id,start:0,limit:1}).rows, "Expression-only application plan differs between worker and asynchronous fallback.");
+  const alternativeAst = require("../src/INASearch-Command").parseCommand("(alpha rule)");
+  const alternativeOptions = {authorities:["ina"],contentKind:"law",plan:{queryVersion:3,expression:alternativeAst.expression}};
+  cold.send({type:"search",sessionId:"application-alternatives",generation:1,requestId:"application-alternatives",query:alternativeAst,options:alternativeOptions});
+  const alternatives = await cold.waitFor(message=>message.type==="search-result" && message.sessionId==="application-alternatives");
+  cold.send({type:"materialize",pageId:"application-alternatives-page",requestId:alternatives.result.requestId,options:{limit:10}});
+  const alternativePage = await cold.waitFor(message=>message.type==="page-result" && message.pageId==="application-alternatives-page");
+  const alternativeFallback = require("../src/INASearch-Query").search(projection,alternativeAst,alternativeOptions);
+  assert.strictEqual(alternatives.result.totalOccurrences,2,"An application expression-only alternative plan lost positive hits.");
+  assert.deepStrictEqual(alternativePage.page.rows,alternativeFallback.materializeOccurrences({limit:10}).rows,"Application alternatives differ between worker and fallback.");
 
   const highlightedText = corpus.title8.sections[0].body[0].text;
   const selectedStart = highlightedText.indexOf("alpha");

@@ -21,6 +21,15 @@
     if (!scope.sectionIds?.has(fragment.recordId)) return false;
     return scopePaths(scope, fragment.recordId).some(path => prefix(fragment.path, path));
   }
+  function authorityMatches(fragment, node) {
+    const value=String(node.value || "").toLowerCase().replace(/[.\s]/g, "");
+    if(value==="ina")return fragment.authority==="ina";
+    // Parsed leaves carry the shared parser's canonical authority. Retain the
+    // canonical spellings for older callers constructing scope nodes directly.
+    const authority=node.authority || (value==="usc" ? "statute" : value);
+    if(authority==="statute")return fragment.authority==="ina" || fragment.authority==="usc";
+    return authority==="cfr" && fragment.authority==="cfr";
+  }
   function referenceMatches(reference, scope) {
     return reference.family === scope.family && scope.sectionIds?.has(reference.sectionId) && scopePaths(scope, reference.sectionId).some(path => prefix(reference.path, path));
   }
@@ -172,6 +181,10 @@
       if (!compiled.atoms.some(atom => indexed.includes(atom.normalized))) continue;
       const mapped = occurrence.normalizedTextWithOffsets(source);
       for (const atom of compiled.atoms) {
+        if (atom.phrase || atom.mode === "word") {
+          for(const hit of specialMatches(source,atom))matches.push({...hit,start:range.start+hit.start,end:range.start+hit.end,atomIndex:atom.index,clauses:atom.clauseIndexes});
+          continue;
+        }
         let offset = mapped.text.indexOf(atom.normalized);
         while (offset >= 0) {
           matches.push({ start: range.start + mapped.starts[offset], end: range.start + mapped.ends[offset + atom.normalized.length - 1], atomIndex: atom.index, clauses: atom.clauseIndexes });
@@ -187,11 +200,65 @@
     }
     return [...seen.values()];
   }
+  const wordSegmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, {granularity:"word"}) : null;
+  const wordMatchCaches=new Map();
+  function specialMatches(text, atom, fragment=null) {
+    if (atom.mode === "word") {
+      let cache=wordMatchCaches.get(atom.normalized);
+      if(!cache){cache=new WeakMap();wordMatchCaches.set(atom.normalized,cache);while(wordMatchCaches.size>32)wordMatchCaches.delete(wordMatchCaches.keys().next().value);}
+      if(fragment && cache.has(fragment))return cache.get(fragment);
+      const parts = wordSegmenter ? wordSegmenter.segment(text) : [...text.matchAll(/[\p{L}\p{N}]+(?:[.,][\p{N}]+)*/gu)].map(m=>({segment:m[0],index:m.index,isWordLike:true}));
+      const hits = [];
+      for (const part of parts) if (part.isWordLike && normalize(part.segment) === atom.normalized) hits.push({start:part.index,end:part.index+part.segment.length});
+      if(fragment)cache.set(fragment,hits);
+      return hits;
+    }
+    // Preserve every entered whitespace character and its source origin. Accent
+    // folding is retained, while punctuation cannot manufacture literal spaces.
+    const fold = value => {
+      const normalized=value.normalize("NFKD").toLowerCase().replace(/\p{M}+/gu, "");
+      if(normalized.length===value.length && ![...value.matchAll(/[^\x00-\x7f]/gu)].some(match=>match[0].normalize("NFKD").toLowerCase().replace(/\p{M}+/gu,"").length!==match[0].length))return {text:normalized};
+      let text=""; const starts=[], ends=[];
+      let offset=0;
+      for (const c of value) {
+        const start=offset; offset+=c.length;
+        const normalized=c.normalize("NFKD").toLowerCase().replace(/\p{M}+/gu, "");
+        text+=normalized;
+        for(let i=0;i<normalized.length;i++){starts.push(start);ends.push(offset);}
+      }
+      return {text,starts,ends};
+    };
+    const source=fold(text), needle=fold(atom.text).text;
+    const escape=value=>value.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    const phraseParts=needle.split(/(\s+)/), punctuation="[^\\p{L}\\p{N}\\s]*";
+    const pattern=phraseParts.map((part,index)=>/^\s+$/.test(part)
+      ? (phraseParts.slice(0,index).some(value=>/[\p{L}\p{N}]/u.test(value))?punctuation:"")+escape(part)+(phraseParts.slice(index+1).some(value=>/[\p{L}\p{N}]/u.test(value))?punctuation:"")
+      : part.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"").split(/[^\p{L}\p{N}]+/u).map(escape).join("[^\\p{L}\\p{N}]+")).join("");
+    if(!pattern)return [];
+    const regex=new RegExp(pattern,"gu"), hits=[];
+    let match;
+    while((match=regex.exec(source.text))) {
+      if(match[0].length)hits.push({start:source.starts?source.starts[match.index]:match.index,end:source.ends?source.ends[match.index+match[0].length-1]:match.index+match[0].length});
+      // Substrings may overlap. Move one Unicode code point from the start,
+      // rather than to the match end or into the middle of a surrogate pair.
+      regex.lastIndex=match.index+(source.text.codePointAt(match.index)>0xffff?2:1);
+    }
+    return hits;
+  }
   const expandingCharacters = new WeakMap();
   function indexedMatches(fragment, compiled) {
     if (!compiled.atoms.length) return [];
     const text = fragment.normalized ?? normalize(fragment.text), matches = new Map();
     for (const atom of compiled.atoms) {
+      if (atom.phrase || atom.mode === "word") {
+        if(!text.includes(atom.normalized))continue;
+        for (const hit of specialMatches(fragment.text, atom, fragment)) {
+          const key=`raw:${hit.start}:${hit.end}`, previous=matches.get(key);
+          if(previous) previous.clauses=[...new Set([...previous.clauses,...atom.clauseIndexes])];
+          else matches.set(key,{...hit,atomIndex:atom.index,clauses:atom.clauseIndexes});
+        }
+        continue;
+      }
       let start = text.indexOf(atom.normalized);
       while (start >= 0) {
         const end = start + atom.normalized.length, key = `${start}:${end}`, previous = matches.get(key);
@@ -227,9 +294,19 @@
     return { start, end, matchStart: hit.start, matchEnd: hit.end, leadingEllipsis: start > 0, trailingEllipsis: end < fragment.text.length, parts,
       ...(fragment.source ? { source: { authority: fragment.authority, recordId: fragment.recordId, target: fragment.source } } : {}) };
   }
+  function matchAtom(text,node) {
+    const compiled=occurrence.compileQuery({expression:{...node,type:"atom"}});
+    return rawMatches(text,compiled,[{start:0,end:text.length}]);
+  }
   function previewText(text, ast, ranges = []) {
-    const hits = rawMatches(text, occurrence.compileQuery(ast), [{ start: 0, end: text.length }]);
-    const evidence = [...ranges, ...hits];
+    const compiled=occurrence.compileQuery(ast.expression ? {...ast,expression:normalizeExpression(ast.expression)} : ast);
+    const hits = rawMatches(text, compiled, [{ start: 0, end: text.length }]);
+    let evidence = [...ranges, ...hits];
+    if(compiled.expression) {
+      const result=evaluateExpression(compiled.expression,[{hits}],{atom:(node,item)=>item.hits.filter(hit=>hit.clauses.includes(node.atomIndex)),cites:()=>ranges,in:()=>true,has:()=>true});
+      evidence=result.matched ? [...result.evidence] : [];
+      if(result.matched && !evidence.length)evidence=[{start:0,end:Math.min(200,text.length),match:false}];
+    }
     if (!evidence.length) return [];
     const selected = [], covered = new Set();
     for (const hit of evidence) {
@@ -242,9 +319,200 @@
   function cancelled(options) {
     if (options.signal?.aborted || options.isCancelled?.()) { const e = new Error("Search cancelled"); e.name = "AbortError"; throw e; }
   }
+  const descriptorCache=new WeakMap();
+  function descriptorFor(fragment,settings) {
+    if(settings.scope)return occurrence.bucketFor(fragment,settings);
+    const depth=settings.commonDepths[fragment.authority];
+    let cache=descriptorCache.get(fragment);
+    if(!cache){cache=new Map();descriptorCache.set(fragment,cache);}
+    if(!cache.has(depth)){
+      if(cache.size>=16)cache.delete(cache.keys().next().value);
+      cache.set(depth,occurrence.bucketFor(fragment,settings));
+    }
+    return cache.get(depth);
+  }
+  function normalizeExpression(node, negative=false) {
+    if(node.type==="not")return normalizeExpression(node.child,!negative);
+    if(node.type==="and" || node.type==="or")return {...node,type:negative ? (node.type==="and"?"or":"and") : node.type,children:node.children.map(child=>normalizeExpression(child,negative))};
+    const normalized=node.children ? {...node,children:node.children.map(child=>normalizeExpression(child))} : node;
+    return negative ? {type:"not",child:normalized} : normalized;
+  }
+  function domainExpression(node) {
+    if(node.type === "in") return !/^highlights$/i.test(node.value);
+    if(node.type === "not") return domainExpression(node.child);
+    return (node.type === "and" || node.type === "or") && node.children.every(domainExpression);
+  }
+  function prepareExpression(expression, callbacks) {
+    expression=normalizeExpression(expression);
+    const contextFor=(node,context)=>{
+      const kinds=[];
+      const collect=n=>{if(n.type==="and")n.children.forEach(collect);else if(n.type==="in" && /^(notes|annotations|law)$/.test(n.value))kinds.push(n.value);};collect(node);
+      return kinds.length ? {...context,contentKinds:kinds} : context;
+    };
+    const domainMatch=(node,item,context)=>node.type==="in" ? callbacks.in(node,item,context) : node.type==="not" ? !domainMatch(node.child,item,context) : node.type==="and" ? node.children.every(child=>domainMatch(child,item,contextFor(node,context))) : node.children.some(child=>domainMatch(child,item,context));
+    const visit=(node,domain,context={})=>{
+      context=contextFor(node,context);
+      if(node.type==="and") {
+        const filters=node.children.filter(domainExpression);
+        let scoped=filters.length ? domain.filter(item=>filters.every(filter=>domainMatch(filter,item,context))) : domain;
+        if(callbacks.restrict && filters.length)scoped=callbacks.restrict(filters,scoped,context);
+        if(!scoped.length)return {matched:false,evidence:new Set(),domain:scoped};
+        const results=node.children.filter(child=>!domainExpression(child)).map(child=>visit(child,scoped,context));
+        const matched=results.every(result=>result.matched);
+        return {matched,evidence:new Set(matched?results.flatMap(result=>[...result.evidence]):[]),domain:scoped};
+      }
+      if(domainExpression(node)) {
+        let scoped=domain.filter(item=>domainMatch(node,item,context));
+        if(callbacks.restrict)scoped=callbacks.restrict([node],scoped,context);
+        return {matched:scoped.length>0,evidence:new Set(),domain:scoped};
+      }
+      if(node.type==="or" || node.type==="one") {
+        const results=node.children.map(child=>visit(child,domain,context)).filter(result=>result.matched);
+        const matched=node.type==="one" ? results.length===1 : results.length>0;
+        return {matched,evidence:new Set(matched?results.flatMap(result=>[...result.evidence]):[]),domain:matched?[...new Set(results.flatMap(result=>result.domain || domain))]:[]};
+      }
+      if(node.type==="not")return {matched:!visit(node.child,domain,context).matched,evidence:new Set(),domain};
+      if(node.type==="has")return {matched:!!callbacks.has(node,domain,context),evidence:new Set(),domain};
+      if(node.type==="in")return {matched:domain.some(item=>callbacks.in(node,item,context)),evidence:new Set(),domain};
+      const evidence=[];
+      for(const item of domain) {
+        const matches=(node.type==="cites" ? callbacks.cites : callbacks.atom)(node,item,context);
+        if(Array.isArray(matches))evidence.push(...matches);
+        else if(matches)evidence.push(item);
+      }
+      return {matched:evidence.length>0,evidence:new Set(evidence),domain};
+    };
+    return items=>visit(expression,items);
+  }
+  function evaluateExpression(expression, items, callbacks) {
+    return prepareExpression(expression,callbacks)(items);
+  }
+  function requirementCount(node) {
+    if(node.type==="atom" || node.type==="cites")return 1;
+    if(node.type==="not")return 0;
+    if(node.type==="and")return node.children.reduce((sum,child)=>sum+requirementCount(child),0);
+    if(node.children)return Math.max(0,...node.children.map(requirementCount));
+    return 0;
+  }
+  function* evaluateFactored(projection, ast, options) {
+    const plan=options.plan || {}, compiled=occurrence.compileQuery({...ast,expression:normalizeExpression(plan.expression || ast.expression)});
+    const expression=compiled.expression, settings=occurrence.searchOptions({...options,common:options.common ?? ast.common});
+    const outerFilter=options.scope ? occurrence.makeFragmentFilter(settings) : null;
+    const personal=options.personal || {}, mappings=new Map(), stats={fragmentsScanned:0,materializedOccurrences:0};
+    const leaves=[]; const visit=node=>{if(node.children)node.children.forEach(visit);else if(node.child)visit(node.child);else leaves.push(node);};visit(expression);
+    // Older callers supply resolved descriptors alongside the AST. Resolve by
+    // source order only at this compatibility boundary, never by reparsing text.
+    const legacyLocations=(plan.branches || []).flatMap(branch=>branch.scopes || []), legacyCites=(plan.citationScopes || []).flat();
+    let locationIndex=0,citeIndex=0;
+    for(const leaf of leaves) {
+      if(leaf.type==="in" && !/^(law|notes|annotations|highlights(?:-exact)?)$/i.test(leaf.value) && !leaf.resolved)leaf.resolved=legacyLocations[locationIndex++];
+      if(leaf.type==="cites" && !leaf.resolved)leaf.resolved=legacyCites[citeIndex++];
+    }
+    const needsHighlights=leaves.some(node=>node.type==="has" && node.kinds.includes("highlights") || node.type==="in" && /^highlights/.test(node.value));
+    let highlights=needsHighlights ? yield* resolveHighlightSteps(projection,personal,options) : null;
+    const getHighlights=()=>highlights ||= resolveHighlights(projection,personal);
+    const exact=false;
+    const allowAncestors=requirementCount(expression)>1;
+    const allBuckets=new Map();
+    const depthSettings=new Map();
+    const atDepth=(authority,depth)=>{const key=`${authority}:${depth}`;if(!depthSettings.has(key))depthSettings.set(key,{...settings,commonDepths:{...settings.commonDepths,[authority]:depth}});return depthSettings.get(key);};
+    // A required positive expression cannot succeed in a candidate with no
+    // textual/citation evidence. Keep negative-only hits (which may veto a
+    // sibling fragment), and retain empty candidates whenever negation or a
+    // source/association filter can itself satisfy a nested alternative.
+    const canMatchWithoutEvidence=node=>node.type==="atom" || node.type==="cites" ? false
+      : node.type==="and" ? node.children.every(canMatchWithoutEvidence)
+      : node.children ? node.children.some(canMatchWithoutEvidence) : true;
+    const needsEmpty=canMatchWithoutEvidence(expression) || leaves.some(node=>node.type==="has" || node.type==="in");
+    const citationLeaves=leaves.filter(leaf=>leaf.type==="cites");
+    const contentKinds=new Set([options.contentKind || "law"]);
+    if(!options.contentKind && leaves.some(node=>node.type==="in" && node.value==="annotations"))contentKinds.add("annotations");
+    const callbacks={
+      atom:(node,item)=>item.hits.filter(hit=>hit.clauses.includes(node.atomIndex)).map(hit=>item.evidence.get(hit)),
+      cites:(node,item)=>item.citationEvidence.get(node) || [],
+      in:(node,item)=>node.value==="law" ? (item.fragment.contentKind || "law")==="law" : node.value==="annotations" ? item.fragment.contentKind==="annotations" : node.value==="notes" ? false : /^highlights/.test(node.value) ? item.saved.length>0 : (node.resolved ? scopeMatches(item.fragment,node.resolved) : authorityMatches(item.fragment,node)),
+      has:(node,items)=>node.kinds.some(kind=>kind==="highlights" ? items.some(item=>item.saved.length) : items.some(item=>(personal.notes || []).some(note=>(note.coverageScopes || []).some(scope=>scopeMatches(item.fragment,scope)) || (note.associations || []).some(association=>!association.end && associationMatches(item.fragment,association)))))
+    };
+    const exactViews=new WeakMap();
+    const unrestricted=(node,item)=>node.type==="in" ? node.value!=="highlights-exact" && callbacks.in(node,item) : node.type==="not" ? !callbacks.in(node.child,item) : node.type==="and" ? node.children.every(child=>unrestricted(child,item)) : node.children.some(child=>unrestricted(child,item));
+    if(leaves.some(node=>node.type==="in" && node.value==="highlights-exact"))callbacks.restrict=(filters,items)=>items.map(item=>{
+      if(item.exact || filters.every(filter=>unrestricted(filter,item)))return item;
+      if(exactViews.has(item))return exactViews.get(item);
+      const hits=exactMatches(item.fragment,compiled,item.saved), evidence=new Map(hits.map(hit=>[hit,{fragment:item.fragment,saved:item.saved,hit,exact:true}]));
+      const citationEvidence=new Map([...item.citationEvidence].map(([leaf,entries])=>[leaf,entries.filter(e=>item.saved.some(range=>range.start<=e.hit.start && range.end>=e.hit.end)).map(e=>({...e,exact:true}))]));
+      const view={...item,hits,evidence,citationEvidence,exact:true,intervals:mergeIntervals(item.saved)};exactViews.set(item,view);return view;
+    });
+    const rootFilters=expression.type==="and" ? expression.children.filter(domainExpression) : domainExpression(expression)?[expression]:[];
+    const domainMatch=(node,fragment,saved)=>node.type==="in" ? callbacks.in(node,{fragment,saved}) : node.type==="not" ? !domainMatch(node.child,fragment,saved) : node.type==="and" ? node.children.every(child=>domainMatch(child,fragment,saved)) : node.children.some(child=>domainMatch(child,fragment,saved));
+    for(let index=0;index<projection.fragments.length;index++) {
+      if((index&127)===0){cancelled(options);yield;}
+      const fragment=projection.fragments[index];
+      if(outerFilter && !outerFilter(fragment))continue;
+      if(!settings.authorities.has(fragment.authority) || !contentKinds.has(fragment.contentKind || "law"))continue;
+      // Legacy explicit source branches remain a compatible outer boundary.
+      if(!plan.expression && legacyLocations.length && !(plan.branches || []).some(branch=>(branch.scopes || []).every(scope=>scopeMatches(fragment,scope))))continue;
+      stats.fragmentsScanned++;
+      const saved=highlights?.get(fragment.id) || [];
+      if(!rootFilters.every(filter=>domainMatch(filter,fragment,saved)))continue;
+      const intervals=exact ? mergeIntervals(saved) : [{start:0,end:fragment.text.length}];
+      if(!intervals.length)continue;
+      const hits=exact ? exactMatches(fragment,compiled,saved) : indexedMatches(fragment,compiled);
+      if(!needsEmpty && !hits.length && !citationLeaves.length)continue;
+      const item={fragment,saved,hits,intervals,evidence:new Map(),citationEvidence:new Map()};
+      for(const hit of hits)item.evidence.set(hit,{fragment,saved,hit});
+      for(const leaf of citationLeaves) {
+        const evidence=[];
+        for(const ref of fragment.references || [])if(referenceMatches(ref,leaf.resolved || {}) && (!exact || intervals.some(range=>range.start<=ref.start && range.end>=ref.end)))evidence.push({fragment,saved,hit:{start:ref.start,end:ref.end,clauses:[`cites:${leaves.indexOf(leaf)}`]}});
+        item.citationEvidence.set(leaf,evidence);
+      }
+      if(!needsEmpty && !hits.length && ![...item.citationEvidence.values()].some(value=>value.length))continue;
+      const minimum=allowAncestors ? settings.commonDepths[fragment.authority] : Infinity;
+      for(let depth=fragment.path.length;depth>=Math.min(minimum,fragment.path.length);depth--) {
+        const occurrenceKey=depth===fragment.path.length ? fragment.deepestOccurrenceKey || (depth?fragment.occurrenceKeys[depth-1]:fragment.rootOccurrenceKey) : depth?fragment.occurrenceKeys[depth-1]:fragment.rootOccurrenceKey;
+        const id=`${fragment.contentKind || "law"}:${fragment.authority}\u0000${fragment.recordId}\u0000${occurrenceKey}`;
+        let bucket=allBuckets.get(id);
+        if(!bucket){const descriptor=descriptorFor(fragment,atDepth(fragment.authority,depth===fragment.path.length?Infinity:depth));bucket={...descriptor,id,items:[]};allBuckets.set(id,bucket);}
+        bucket.items.push(item);
+      }
+    }
+    const selected=[], qualified=new Map(), evaluateBucket=prepareExpression(expression,callbacks);let index=0;
+    const ordered=[...allBuckets.values()].sort((a,b)=>b.path.length-a.path.length || a.firstSourceOrder-b.firstSourceOrder);
+    for(const bucket of ordered) {
+      if((index++&127)===0){cancelled(options);yield;}
+      const recordKey=`${bucket.authority}:${bucket.recordId}`;
+      if(allowAncestors && settings.commonDepths[bucket.authority]!==Infinity && (qualified.get(recordKey) || []).some(path=>prefix(path,bucket.path)))continue;
+      const result=evaluateBucket(bucket.items);
+      if(!result.matched)continue;
+      if(!qualified.has(recordKey))qualified.set(recordKey,[]);qualified.get(recordKey).push(bucket.path);
+      const evidence=[...result.evidence], grouped=new Map();
+      for(const e of evidence){if(!grouped.has(e.fragment))grouped.set(e.fragment,[]);grouped.get(e.fragment).push(e.hit);}
+      if(!evidence.length){const item=(result.domain || bucket.items)[0];if(item)grouped.set(item.fragment,item.exact ? item.intervals.map(range=>({...range,match:false})) : [{start:0,end:Math.min(200,item.fragment.text.length),match:false}]);}
+      for(const [fragment,hits] of grouped) {
+        const item=bucket.items.find(item=>item.fragment===fragment);
+        const exactEvidence=evidence.filter(e=>e.fragment===fragment);
+        const exactOnly=exactEvidence.length ? exactEvidence.every(e=>e.exact) : (result.domain || []).some(item=>item.fragment===fragment && item.exact);
+        const mixed=hits.some(hit=>hit.normalized)&&hits.some(hit=>!hit.normalized);
+        const unique=new Map();for(let hit of hits){if(mixed)hit=sourceHit(fragment,hit,mappings);const key=`${hit.normalized?'n':'r'}:${hit.start}:${hit.end}`;if(!unique.has(key))unique.set(key,hit);else unique.get(key).clauses=[...new Set([...(unique.get(key).clauses || []),...(hit.clauses || [])])];}
+        selected.push({...item,atoms:compiled.atoms,hits:[...unique.values()],bucket,evidence,settings,grouped:allowAncestors,resultKind:fragment.contentKind || "law",highlightMode:exactOnly?"exact":null});
+      }
+    }
+    selected.sort((a,b)=>a.fragment.sourceOrder-b.fragment.sourceOrder || a.hits[0].start-b.hits[0].start);
+    return materializedResult(projection,selected,getHighlights,mappings,stats);
+  }
   function* evaluate(projection, ast, options) {
-    const plan = options.plan, compiled = occurrence.compileQuery(ast), settings = occurrence.searchOptions({ ...options, common: ast.common });
+    if(ast.expression || options.plan?.expression) {
+      const expression=normalizeExpression(options.plan?.expression || ast.expression);
+      const nodes=expression.type==="and" ? expression.children : [expression];
+      const flat=nodes.every(node=>node.type==="atom" && node.mode!=="word" || node.type==="or" && node.children.every(child=>child.type==="atom" && child.mode!=="word"));
+      if(!flat)return yield* evaluateFactored(projection,ast,options);
+      ast={...ast,expression:undefined,clauses:nodes.map(node=>({alternatives:node.type==="atom" ? [node] : node.children}))};
+      options={...options,plan:{...options.plan,branches:options.plan?.branches ?? [{kind:options.contentKind || "law",scopes:[]}],citationScopes:options.plan?.citationScopes ?? []}};
+    }
+    const plan = options.plan, compiled = occurrence.compileQuery(ast), settings = occurrence.searchOptions({ ...options, common: options.common ?? ast.common });
+    const outerFilter=options.scope ? occurrence.makeFragmentFilter(settings) : null;
     const personal = options.personal || {};
+    const depthSettings=new Map();
+    const atDepth=(authority,depth)=>{const key=`${authority}:${depth}`;if(!depthSettings.has(key))depthSettings.set(key,{...settings,commonDepths:{...settings.commonDepths,[authority]:depth}});return depthSettings.get(key);};
     const has = ast.has || [], citationScopes = plan.citationScopes || [];
     const needsNotes = has.some(clause => clause.kinds.includes("notes"));
     const needsHighlights = has.some(clause => clause.kinds.includes("highlights")) || plan.branches.some(branch => branch.highlightMode);
@@ -260,6 +528,7 @@
       for (let index = 0; index < projection.fragments.length; index++) {
         if ((index & 255) === 0) { cancelled(options); yield index; }
         const fragment = projection.fragments[index];
+        if (outerFilter && !outerFilter(fragment))continue;
         if (!settings.authorities.has(fragment.authority)) continue;
         if ((fragment.contentKind || "law") !== (branch.kind === "annotations" ? "annotations" : "law")) continue;
         if (!(branch.scopes || []).every(scope => scopeMatches(fragment, scope))) continue;
@@ -284,22 +553,29 @@
         // Retain evidence-only fragments for Common/has/highlight presence, but
         // ordinary word searches need no bucket for an unrelated fragment.
         if ((compiled.clauses.length || citationScopes.length) && !hits.length && !citationHits.length && !saved.length && !note) continue;
-        const descriptor = occurrence.bucketFor(fragment, settings);
-        const bucketId = `${branch.kind}:${descriptor.id}`;
+        const commonDepth=compiled.clauses.length>1 ? settings.commonDepths[fragment.authority] : Infinity;
+        for(let depth=fragment.path.length;depth>=Math.min(commonDepth,fragment.path.length);depth--) {
+        const occurrenceKey=depth===fragment.path.length ? fragment.deepestOccurrenceKey || (depth?fragment.occurrenceKeys[depth-1]:fragment.rootOccurrenceKey) : depth?fragment.occurrenceKeys[depth-1]:fragment.rootOccurrenceKey;
+        const bucketId=`${branch.kind}:${fragment.authority}\u0000${fragment.recordId}\u0000${occurrenceKey}`;
         let bucket = buckets.get(bucketId);
-        if (!bucket) { bucket = { ...descriptor, items: [], clauses: new Set(), citations: new Set(), highlighted: false, note: false }; buckets.set(bucketId, bucket); }
+        if (!bucket) { const descriptor=descriptorFor(fragment,atDepth(fragment.authority,depth===fragment.path.length?Infinity:depth));bucket = { ...descriptor, items: [], clauses: new Set(), citations: new Set(), highlighted: false, note: false }; buckets.set(bucketId, bucket); }
         bucket.highlighted ||= saved.length > 0;
         bucket.note ||= note;
         for (const hit of hits) for (const clause of hit.clauses) bucket.clauses.add(clause);
         for (const groupIndex of citations) bucket.citations.add(groupIndex);
         bucket.items.push({ fragment, saved, hits, citationHits, intervals });
+        }
       }
       let bucketIndex = 0;
-      for (const bucket of buckets.values()) {
+      const qualified=new Map();
+      for (const bucket of compiled.clauses.length>1 && Object.values(settings.commonDepths).some(depth=>depth!==Infinity) ? [...buckets.values()].sort((a,b)=>b.path.length-a.path.length || a.firstSourceOrder-b.firstSourceOrder) : buckets.values()) {
         if ((bucketIndex++ & 255) === 0) { cancelled(options); yield bucketIndex; }
         if (bucket.clauses.size < compiled.clauses.length || bucket.citations.size < (plan.citationScopes || []).length) continue;
         if (branch.highlightMode && !bucket.highlighted) continue;
+        const recordKey=`${bucket.authority}:${bucket.recordId}`;
+        if(compiled.clauses.length>1 && settings.commonDepths[bucket.authority]!==Infinity && (qualified.get(recordKey) || []).some(path=>prefix(path,bucket.path)))continue;
         if (!(ast.has || []).every(clause => clause.kinds.some(kind => kind === "notes" ? bucket.note : bucket.highlighted))) continue;
+        if(!qualified.has(recordKey))qualified.set(recordKey,[]);qualified.get(recordKey).push(bucket.path);
         const needsWitnesses = compiled.clauses.length > 1 || (compiled.clauses.length && citationScopes.length);
         const evidence = needsWitnesses ? bucket.items.flatMap(item => item.hits.map(hit => ({ fragment: item.fragment, saved: item.saved, hit }))) : [];
         const bare = !citationScopes.length && !compiled.clauses.length && branch.highlightMode !== "exact";
@@ -309,7 +585,7 @@
             : branch.highlightMode === "exact" ? item.intervals.map(range => ({ ...range, match: false }))
             : [{ start: 0, end: Math.min(200, item.fragment.text.length), match: false }];
           if (!hits.length) continue;
-          const group = { ...item, hits: [...hits].sort((a, b) => a.start - b.start), bucket, evidence, settings, resultKind: branch.kind, highlightMode: branch.highlightMode };
+          const group = { ...item, atoms:compiled.atoms,grouped:compiled.clauses.length>1, hits: [...hits].sort((a, b) => a.start - b.start), bucket, evidence, settings, resultKind: branch.kind, highlightMode: branch.highlightMode };
           if (!mergeBranches) { selectedGroups.push(group); continue; }
           for (const hit of group.hits) {
             const identity = sourceHit(item.fragment, hit, mappings);
@@ -325,7 +601,7 @@
     return materializedResult(projection, all, getHighlights, mappings, scanned);
   }
   function materializedResult(projection, all, getHighlights, mappings, stats) {
-    const sectionMap = new Map(), hierarchy = new Map();
+    const sectionMap = new Map(), hierarchy = new Map(), groupMap = new Map();
     let totalOccurrences = 0;
     for (const item of all) {
       const count = item.hits.length;
@@ -337,6 +613,9 @@
         section = { id, authority: fragment.authority, recordId: fragment.recordId, recordKind: fragment.recordKind, hierarchyId: branch.at(-1), hierarchyIds: branch, citation: item.bucket.sectionCitation, heading: fragment.heading, firstSourceOrder: fragment.sourceOrder, totalOccurrences: 0, entries: [] };
         sectionMap.set(id, section);
       }
+      let group=groupMap.get(item.bucket.id);
+      if(!group){group={id:item.bucket.id,path:item.bucket.path,citation:item.bucket.citation,readerCommand:item.bucket.citation,recordId:fragment.recordId,authority:fragment.authority,totalOccurrences:0,count:0,firstSourceOrder:fragment.sourceOrder};groupMap.set(group.id,group);(section.groups ||= []).push(group);}
+      group.totalOccurrences+=count;group.count+=count;
       section.entries.push(item); section.totalOccurrences += count;
       for (const hierarchyId of branch) {
         const node = projection.hierarchyById.get(hierarchyId);
@@ -347,11 +626,11 @@
     }
     const sections = [...sectionMap.values()];
     return {
-      sections: sections.map(({ entries, ...section }) => section), hierarchy: [...hierarchy.values()], totalOccurrences, stats,
-      materializeOccurrences({ sectionId, start = 0, limit = 80, contextCharacters = 90 } = {}) {
+      buckets:[...groupMap.values()], options:all[0]?.settings || {}, sections: sections.map(({ entries, ...section }) => ({...section,bucketIds:section.groups?.map(group=>group.id) || [],totalGroups:section.groups?.length || 0})), hierarchy: [...hierarchy.values()], totalOccurrences, totalGroups:groupMap.size, grouped:all.some(item=>item.grouped), stats,
+      materializeOccurrences({ sectionId, groupId, start = 0, limit = 80, contextCharacters = 90 } = {}) {
         const highlights = getHighlights();
-        const source = sectionId ? sectionMap.get(sectionId)?.entries || [] : all;
-        const total = sectionId ? sectionMap.get(sectionId)?.totalOccurrences || 0 : totalOccurrences;
+        const source = groupId ? all.filter(item=>item.bucket.id===groupId) : sectionId ? sectionMap.get(sectionId)?.entries || [] : all;
+        const total = groupId ? groupMap.get(groupId)?.totalOccurrences || 0 : sectionId ? sectionMap.get(sectionId)?.totalOccurrences || 0 : totalOccurrences;
         const page = [];
         let offset = 0;
         for (const group of source) {
@@ -364,7 +643,7 @@
           const { fragment, bucket, settings } = item, hit = sourceHit(fragment, item.hit, mappings);
           if (item.highlightMode === "exact") hit.clip = mergeIntervals(item.saved).find(range => range.start <= hit.start && range.end >= hit.end);
           const snippet = hit.selectedText ? { start: hit.start, end: hit.end, matchStart: hit.start, matchEnd: hit.end, parts: [{ text: hit.selectedText, match: true, highlightColor: item.saved[0]?.color }] } : makeSnippet(fragment, hit, highlights.get(fragment.id) || [], contextCharacters);
-          const evidence = item.evidence.filter(e => e.fragment.id !== fragment.id || e.hit.start !== item.hit.start || e.hit.end !== item.hit.end);
+          const evidence = item.grouped ? [] : item.evidence.filter(e => e.fragment.id !== fragment.id || e.hit.start !== item.hit.start || e.hit.end !== item.hit.end).sort((a,b)=>Math.abs(a.fragment.sourceOrder-fragment.sourceOrder)-Math.abs(b.fragment.sourceOrder-fragment.sourceOrder) || Math.abs(a.hit.start-hit.start)-Math.abs(b.hit.start-hit.start));
           // One witness for each distinct condition, with its actual source location.
           const witnesses = [], covered = new Set(hit.clauses || []);
           for (const e of evidence) {
@@ -376,18 +655,20 @@
           const target = { ...fragment.source };
           return {
             id: `${fragment.id}:${hit.start}:${hit.end}`, authority: fragment.authority, recordId: fragment.recordId, recordKind: fragment.recordKind,
+            grouped:!!item.grouped,groupId:bucket.id,groupCitation:bucket.citation,groupReaderCommand:bucket.citation,commonCitation:bucket.citation,commonPath:bucket.path,commonReaderCommand:bucket.citation,
             citation: occurrence.citationForFragment(fragment, fragment.path, settings), readerCommand: occurrence.readerCommandForFragment(fragment, settings),
-            path: fragment.path, kind: fragment.kind, contentKind: fragment.contentKind, annotationHeading: fragment.annotationHeading,
+            atom:item.atoms?.[hit.atomIndex],path: fragment.path, kind: fragment.kind, contentKind: fragment.contentKind, annotationHeading: fragment.annotationHeading,
             occurrenceKey: bucket.occurrenceKey, target, snippet,
             snippets: [snippet, ...witnesses.map(e => makeSnippet(e.fragment, sourceHit(e.fragment, e.hit, mappings), highlights.get(e.fragment.id) || [], Math.max(20, contextCharacters / 2)))],
-            evidence: witnesses.map(e => ({ citation: e.fragment.citation, path: e.fragment.path, target: e.fragment.source }))
+            evidence: witnesses.map(e => ({ atom:item.atoms?.[e.hit.atomIndex],citation: occurrence.citationForFragment(e.fragment,e.fragment.path,settings), readerCommand:occurrence.readerCommandForFragment(e.fragment,settings), path: e.fragment.path, target: e.fragment.source }))
           };
         });
+        stats.materializedOccurrences=(stats.materializedOccurrences || 0)+rows.length;
         return { rows, total, start, returned: rows.length };
       }
     };
   }
-  function search(projection, ast, options) {
+  function search(projection, ast, options = {}) {
     const iterator = evaluate(projection, ast, options); let step;
     do { step = iterator.next(); } while (!step.done);
     return step.value;
@@ -400,5 +681,6 @@
     } while (!step.done);
     return step.value;
   }
-  return Object.freeze({ search, searchAsync, scopeMatches, scopePaths, intersectScopePaths, referenceMatches, resolveHighlights, previewText });
+  occurrence.registerQueryEvaluator({search,searchAsync});
+  return Object.freeze({ search, searchAsync, evaluateExpression, matchAtom, scopeMatches, scopePaths, intersectScopePaths, referenceMatches, resolveHighlights, previewText });
 });

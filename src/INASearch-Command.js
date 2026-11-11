@@ -282,7 +282,8 @@
     const values = [];
     for (const rawValue of rawValues) {
       const normalized = normalizedWord(rawValue).replace(/[.\s]/g, "");
-      const value = prefix === "in" && ["usc", "statute", "statutes", "statutory"].includes(normalized) ? "ina" : normalized;
+      const authority = prefix === "in" ? normalizeAuthority(normalized) : null;
+      const value = authority === "statute" ? "ina" : authority === "cfr" ? "cfr" : normalized;
       if (!allowed.includes(value)) return { error: issue(`invalid-${prefix}-modifier`, `“${rawValue}” is not a valid ${prefix}: value.`) };
       if (!values.includes(value)) values.push(value);
     }
@@ -489,195 +490,7 @@
     return { ok: true, levels, authorities, synchronized, adjustments, errors: [] };
   }
 
-  function modifierTokenValue(tokens, index, prefix) {
-    const token = tokens[index];
-    if (token?.type !== "atom" || token.kind !== "word" || token.escaped) return null;
-    if (normalizedWord(token.value) !== `${prefix}:`) return token.value;
-    const next = tokens[index + 1];
-    if (next?.type !== "atom" || next.kind !== "word" || next.escaped) return token.value;
-    return `${token.value}${next.value}`;
-  }
-
-  function parseTextCommand(value, options = {}) {
-    const input = String(value || "");
-    const split = scanCommandSegments(input);
-    if (split.hasTopLevelComma) return { type: "search", input, status: "invalid", ok: false, errors: [issue("multiple-commands", "Use the workspace parser for comma-separated commands.")] };
-    if (split.status !== "valid") return { type: "search", input, status: split.status, ok: false, errors: split.errors };
-    const lexed = lexCommand(input);
-    if (lexed.status !== "valid") return { type: "search", input, status: lexed.status, ok: false, errors: lexed.errors, forcedSearch: lexed.hadQuote };
-
-    const filtered = [];
-    const commonEntries = [];
-    const has = [];
-    const errors = [];
-    let scope = null;
-    let listing = null;
-    let depth = 0;
-    for (let index = 0; index < lexed.tokens.length; index += 1) {
-      const token = lexed.tokens[index];
-      if (token.type === "open") { depth += 1; filtered.push(token); continue; }
-      if (token.type === "close") { depth = Math.max(0, depth - 1); filtered.push(token); continue; }
-      if (token.type !== "atom" || token.kind !== "word" || token.escaped) { filtered.push(token); continue; }
-      const lower = normalizedWord(token.value);
-      const combinedIn = modifierTokenValue(lexed.tokens, index, "in");
-      const inModifier = parseInModifier(combinedIn);
-      const looksLikeInModifier = lower.startsWith("in:");
-      const combinedCommon = modifierTokenValue(lexed.tokens, index, "common");
-      const commonModifier = parseCommonModifier(combinedCommon);
-      const looksLikeCommonModifier = lower.startsWith("common:");
-      const combinedIs = modifierTokenValue(lexed.tokens, index, "is");
-      const isModifier = parseIsModifier(combinedIs);
-      const looksLikeIsModifier = lower.startsWith("is:");
-      const combinedHas = modifierTokenValue(lexed.tokens, index, "has");
-      const hasModifier = parseHasModifier(combinedHas);
-      const looksLikeHasModifier = lower.startsWith("has:");
-      const recognizedModifier = inModifier || commonModifier || isModifier || hasModifier;
-      const looksLikeModifier = looksLikeInModifier || looksLikeCommonModifier || looksLikeIsModifier || looksLikeHasModifier;
-      if (!recognizedModifier && !looksLikeModifier) { filtered.push(token); continue; }
-      if (depth > 0) {
-        errors.push(issue("modifier-inside-group", "Search modifiers cannot appear inside a parenthesized alternative group.", token.start));
-        continue;
-      }
-      if (inModifier && !inModifier.error) {
-        if (scope) errors.push(issue("duplicate-in-modifier", "Only one in: authority scope may be used.", token.start));
-        else scope = inModifier;
-        if (normalizedWord(token.value) === "in:") index += 1;
-        continue;
-      }
-      if (looksLikeInModifier) {
-        errors.push(inModifier?.error || issue("invalid-in-modifier", "Use in:INA, in:CFR, in:notes, or in:highlights.", token.start));
-        continue;
-      }
-      if (commonModifier) {
-        commonEntries.push(commonModifier);
-        if (normalizedWord(token.value) === "common:") index += 1;
-        continue;
-      }
-      if (looksLikeCommonModifier) {
-        errors.push(commonModifier?.error || issue("invalid-common-modifier", "The Common modifier is not valid.", token.start));
-        continue;
-      }
-      if (isModifier && !isModifier.error) {
-        if (listing) errors.push(issue("duplicate-is-modifier", "Only one is: listing modifier may be used.", token.start));
-        else listing = { kinds: isModifier.values, rawValues: isModifier.rawValues };
-        if (normalizedWord(token.value) === "is:") index += 1;
-        continue;
-      }
-      if (looksLikeIsModifier) {
-        errors.push(isModifier?.error || issue("invalid-is-modifier", "Use is:notes, is:highlights, or is:notes,highlights.", token.start));
-        continue;
-      }
-      if (hasModifier && !hasModifier.error) {
-        has.push({ kinds: hasModifier.values, rawValues: hasModifier.rawValues });
-        if (normalizedWord(token.value) === "has:") index += 1;
-        continue;
-      }
-      errors.push(hasModifier?.error || issue("invalid-has-modifier", "Use has:notes, has:highlights, or has:notes,highlights.", token.start));
-    }
-
-    const authorities = normalizeAuthorities(options.authorities, scope?.authorities?.length ? scope.authorities : COMMON_AUTHORITIES);
-    const activeAuthorities = scope ? scope.authorities : authorities;
-    const common = resolveCommonModifiers(commonEntries, activeAuthorities);
-    errors.push(...common.errors);
-
-    const atoms = token => token.type === "atom";
-    const atomValue = token => ({ type: "atom", kind: token.kind, value: token.value, raw: token.raw });
-    const isOperator = (token, operator) => atoms(token) && token.kind === "word" && !token.escaped && normalizedWord(token.value) === operator;
-    const items = [];
-    let nestedDepth = 0;
-    for (let index = 0; index < filtered.length; index += 1) {
-      const token = filtered[index];
-      if (token.type === "comma") { errors.push(issue("multiple-commands", "Use the workspace parser for comma-separated commands.", token.start)); continue; }
-      if (token.type === "close") { errors.push(issue("unmatched-close-parenthesis", "A closing parenthesis has no matching opening parenthesis.", token.start)); continue; }
-      if (token.type === "open") {
-        nestedDepth += 1;
-        const alternatives = [];
-        let previousWasOr = false;
-        let closed = false;
-        for (index += 1; index < filtered.length; index += 1) {
-          const inner = filtered[index];
-          if (inner.type === "open") {
-            errors.push(issue("nested-group", "Nested parenthesized groups are not supported.", inner.start));
-            nestedDepth += 1;
-            continue;
-          }
-          if (inner.type === "close") {
-            nestedDepth -= 1;
-            if (!nestedDepth) { closed = true; break; }
-            continue;
-          }
-          if (isOperator(inner, "not")) { errors.push(issue("not-unsupported", "NOT is not supported. Use positive terms and flat OR alternatives.", inner.start)); continue; }
-          if (isOperator(inner, "or")) {
-            if (!alternatives.length || previousWasOr) errors.push(issue("misplaced-or", "OR must appear between two alternatives.", inner.start));
-            previousWasOr = true;
-            continue;
-          }
-          if (!atoms(inner)) continue;
-          if (!inner.value) errors.push(issue("empty-term", "An empty quoted phrase cannot be searched.", inner.start));
-          else alternatives.push(atomValue(inner));
-          previousWasOr = false;
-        }
-        if (!closed) errors.push(issue("open-parenthesis", "The parenthesized alternatives are not finished.", token.start));
-        if (previousWasOr) errors.push(issue("misplaced-or", "OR must be followed by another alternative."));
-        if (!alternatives.length) errors.push(issue("empty-group", "A parenthesized alternative group cannot be empty.", token.start));
-        else items.push({ type: "item", grouped: true, alternatives });
-        continue;
-      }
-      if (isOperator(token, "not")) { errors.push(issue("not-unsupported", "NOT is not supported. Use positive terms and flat OR alternatives.", token.start)); continue; }
-      if (isOperator(token, "or")) { items.push({ type: "or", token }); continue; }
-      if (atoms(token)) {
-        if (!token.value) errors.push(issue("empty-term", "An empty quoted phrase cannot be searched.", token.start));
-        else items.push({ type: "item", grouped: false, alternatives: [atomValue(token)] });
-      }
-    }
-
-    const clauses = [];
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (item.type === "or") { errors.push(issue("misplaced-or", "OR must appear between two search terms.", item.token.start)); continue; }
-      const alternatives = [...item.alternatives];
-      let grouped = item.grouped;
-      while (items[index + 1]?.type === "or") {
-        if (items[index + 2]?.type !== "item") {
-          errors.push(issue("misplaced-or", "OR must be followed by another search term.", items[index + 1].token.start));
-          index += 1;
-          break;
-        }
-        alternatives.push(...items[index + 2].alternatives);
-        grouped = true;
-        index += 2;
-      }
-      clauses.push({ type: "clause", operator: alternatives.length > 1 || grouped ? "OR" : "ATOM", alternatives });
-    }
-
-    if (listing && (scope || has.length || commonEntries.length || clauses.length)) {
-      errors.push(issue("is-exclusive", "is: only lists notes or highlights. Use in:notes or in:highlights to search their text."));
-    }
-    if (has.length && scope?.contentScopes?.some(item => ARTIFACT_KINDS.includes(item))) {
-      errors.push(issue("has-artifact-scope", "has: returns legal-text rows, so its in: scope may contain only INA or CFR."));
-    }
-    if (commonEntries.length && !activeAuthorities.length) {
-      errors.push(issue("common-without-legal-scope", "common: is available only when INA or CFR is in scope."));
-    }
-
-    const status = errors.length ? "invalid" : "valid";
-    return {
-      type: "search",
-      input,
-      status,
-      ok: status === "valid",
-      forcedSearch: lexed.hadQuote,
-      scope,
-      listing,
-      has,
-      common,
-      clauses,
-      errors
-    };
-  }
-
-
-  const QUERY_VERSION = 2;
+  const QUERY_VERSION = 3;
   const PERSONAL_SCOPES = new Set(["notes", "annotations", "highlights", "highlights-exact"]);
 
   // Parenthesized units are indivisible; compact stretches may contain several
@@ -757,44 +570,53 @@
 
   function readCitationLocator(input, start = 0, options = {}) {
     const source = String(input || ""), tail = source.slice(start);
-    const authority = tail.match(/^(?:(?:\d+\s*)?c\.?\s*f\.?\s*r\.?|(?:\d+\s*)?u\.?\s*s\.?\s*c\.?|i\.?\s*n\.?\s*a\.?|statutes?)(?=\s|\d|§|$|,)/i);
+    const authority = tail.match(/^(?:(?:\d+\s*)?c\.?\s*f\.?\s*r\.?|(?:\d+\s*)?u\.?\s*s\.?\s*c\.?|i\.?\s*n\.?\s*a\.?|statutes?)(?=\s|\d|§|$|,|\))/i);
     let cursor = start + (authority?.[0].length || 0), status = "complete";
-    const head = source.slice(cursor).match(/^\s*(?:§+\s*)?(?:(?:part|title|chapter|subchapter|subpart)\s+)?(?:\d+[a-z0-9]*(?:\.\d+[a-z0-9]*)?|[IVX]+)(?![a-z0-9:])/i);
-    if (head) cursor += head[0].length;
-    else if (!(options.relative && source[cursor] === "(")) return authority ? { value: source.slice(start, cursor).trim(), end: cursor, status } : null;
+    const named = /^(?:title|tit\.?|chapter|ch\.?|subchapter|subchap\.?|subch\.?|part|pt\.?|subpart|subpt\.?)\s*(?:\d+[a-z0-9]*|[ivxlcdm]+|[a-z])(?:[-.][a-z0-9]+)*(?![a-z0-9:])/i;
+    const head = source.slice(cursor).match(/^\s*(?:§+\s*)?(?:\d+[a-z0-9]*(?:\.[a-z0-9]+)?|[IVX]+)(?![a-z0-9:])/i);
+    const namedHead = source.slice(cursor).trimStart().match(named);
+    if (namedHead) cursor += source.slice(cursor).length - source.slice(cursor).trimStart().length + namedHead[0].length;
+    else if (head) cursor += head[0].length;
+    else if (!(options.relative && source[cursor] === "(")) {
+      if (!authority) return null;
+      if (options.whole && source.slice(cursor).trim()) return {value:source.slice(start).trim(),end:source.length,status:"invalid"};
+      return { value: source.slice(start, cursor).trim(), end: cursor, status };
+    }
     while (cursor < source.length) {
+      const namedTail = source.slice(cursor).match(/^\s+(?:title|tit\.?|chapter|ch\.?|subchapter|subchap\.?|subch\.?|part|pt\.?|subpart|subpt\.?)\s*(?:\d+[a-z0-9]*|[ivxlcdm]+|[a-z])(?:[-.][a-z0-9]+)*(?![a-z0-9:])/i);
+      if (namedTail) { cursor += namedTail[0].length; continue; }
       const spaces = source.slice(cursor).match(/^\s+(?=\()/);
       if (spaces) {
         const opening = cursor + spaces[0].length, close = source.indexOf(")", opening + 1);
-        // A separated Boolean group belongs to the search text. Adjacent
-        // parentheses, or an unfinished unit, still belong to the locator.
         if (close >= 0 && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(source.slice(opening + 1, close).trim())) break;
         cursor = opening;
       }
       if (source[cursor] === "(") {
         const close = source.indexOf(")", cursor + 1);
         if (close < 0) { cursor = source.length; status = "incomplete"; break; }
-        const token = source.slice(cursor + 1, close);
-        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(token.trim())) status = "invalid";
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(source.slice(cursor + 1, close).trim())) status = "invalid";
         cursor = close + 1;
       } else {
         const compact = source.slice(cursor).match(/^[a-z0-9]+/i);
-        if (!compact) {
-          if (options.whole && source[cursor] === ")") { status = "invalid"; cursor++; continue; }
-          break;
-        }
+        if (!compact) break;
         cursor += compact[0].length;
       }
     }
     if (options.allowRange !== false) {
       const separator = source.slice(cursor).match(/^\s*[-–—]\s*/);
-      if (separator) {
+      if (separator && !/^\s+-[a-z]/i.test(source.slice(cursor))) {
         const endpointStart = cursor + separator[0].length;
         const endpoint = readCitationLocator(source, endpointStart, { relative: true, allowRange: false });
         cursor = endpoint?.end || endpointStart;
         status = status === "invalid" ? status : endpoint?.status || "incomplete";
       }
     }
+    // Attached punctuation is part of a malformed locator, never a new text term.
+    if (cursor < source.length && !/[\s,)]/.test(source[cursor])) {
+      while (cursor < source.length && !/[\s,)]/.test(source[cursor])) cursor++;
+      status = "invalid";
+    }
+    if (options.whole && source.slice(cursor).trim()) { cursor = source.length; status = "invalid"; }
     return { value: source.slice(start, cursor).trim(), end: cursor, status };
   }
 
@@ -804,11 +626,12 @@
     const tail = input.slice(start);
     const quoted = tail.match(/^"((?:\\.|[^"\\])*)"/);
     if (quoted) return { value: quoted[1].replace(/\\(.)/g, "$1"), end: start + quoted[0].length };
-    const content = tail.match(/^(notes|annotations|highlights-exact|highlights)(?=$|[\s,])/i);
+    if (tail.startsWith('"')) return {value:tail.slice(1),end:input.length,status:"incomplete"};
+    const content = tail.match(/^(law|notes|annotations|highlights-exact|highlights)(?=$|[\s,)])/i);
     if (content) return { value: content[1].toLowerCase(), end: start + content[0].length };
     const locator = readCitationLocator(input, start);
     if (locator) return locator;
-    const word = tail.match(/^[^\s,]+/);
+    const word = tail.match(/^[^\s,)]+/);
     return { value: word?.[0] || "", end: start + (word?.[0].length || 0) };
   }
 
@@ -825,10 +648,9 @@
       }
       if (ch === "(") depth++;
       if (ch === ")") depth--;
-      const tag = (cursor === 0 || /\s|\(/.test(input[cursor - 1])) && input.slice(cursor).match(/^(in|cites|is):\s*/i);
+      const tag = (cursor === 0 || /[\s(-]/.test(input[cursor - 1])) && input.slice(cursor).match(/^(in|cites|is):\s*/i);
       if (!tag) { text += ch; cursor++; continue; }
       const start = cursor, name = tag[1].toLowerCase();
-      if (depth) errors.push(issue("modifier-inside-group", "Put scope tags outside text alternative groups.", start));
       if (name === "is") errors.push(issue("retired-is-modifier", "Use in:notes or in:highlights-exact instead of is:.", start));
       cursor += tag[0].length;
       const values = [];
@@ -863,43 +685,172 @@
     });
   }
 
+  // The tree is the authoritative query representation. Compatibility fields below
+  // describe only top-level constraints; nested alternatives are never multiplied.
   function parseCommand(value, options = {}) {
-    const input = String(value || ""), extracted = extractQueryScopes(input);
-    let branches = [];
-    try { branches = scopeBranches(extracted.groups); }
-    catch (error) { extracted.errors.push(issue("incompatible-scopes", error.message)); }
-    const hasExplicitScope = extracted.groups.length > 0;
-    if (!hasExplicitScope) branches = [{ kind: "law", locations: [], highlightMode: null }, { kind: "notes", locations: [], highlightMode: null }];
-    const inferAuthority = location => /c\.?\s*f\.?\s*r/i.test(location) || /^\d+\./.test(location) ? "cfr" : "statute";
-    const legalBranches = branches.filter(branch => branch.kind !== "notes");
-    const authorities = [...new Set(legalBranches.flatMap(branch => branch.locations.length ? branch.locations.map(inferAuthority) : normalizeAuthorities(options.authorities)))];
-    const ast = parseTextCommand(extracted.text, { ...options, authorities: authorities.length ? authorities : COMMON_AUTHORITIES });
-    const errors = [...extracted.errors, ...(ast.errors || [])];
-    if (ast.has?.length) {
-      if (hasExplicitScope && branches.some(branch => branch.kind !== "law")) errors.push(issue("has-artifact-scope", "has: filters legal text. Use a legal scope with has:."));
-      branches = branches.filter(branch => branch.kind === "law");
+    const input = String(value || ""), tokens = [], errors = [], commonEntries = [], scopeSpans = [];
+    let cursor = 0, forcedSearch = false, incomplete = false;
+    const fail = (code, message, index, partial = false) => { errors.push(issue(code, message, index)); incomplete ||= partial; };
+    while (cursor < input.length) {
+      if (/\s/.test(input[cursor])) { cursor++; continue; }
+      const start = cursor, ch = input[cursor];
+      if (ch === '(' || ch === ')' || ch === '-') { tokens.push({type: ch === '(' ? 'open' : ch === ')' ? 'close' : 'not', start, end: ++cursor}); continue; }
+      const tag = input.slice(cursor).match(/^(in|cites|is|has|common|word):\s*/i);
+      if (tag) {
+        const name = tag[1].toLowerCase(); cursor += tag[0].length; forcedSearch = true;
+        if (name === 'word') { tokens.push({type:'word-mode',start,end:cursor}); continue; }
+        if (name === 'in' || name === 'cites' || name === 'is') {
+          const values = [], leaves = [];
+          do {
+            const read = readScopeValue(input, cursor);
+            if (!read.value) { fail('missing-scope-value', `Enter a value after ${name}:`, cursor, true); break; }
+            values.push(read.value); cursor = read.end;
+            if (read.status === 'invalid') fail('invalid-citation', 'The citation operand is malformed.', start);
+            if (read.status === 'incomplete') fail('incomplete-citation', 'Finish the citation operand.', start, true);
+            const personal = PERSONAL_SCOPES.has(read.value.toLowerCase()) || read.value.toLowerCase() === 'law';
+            const authorityOnly = normalizeAuthority(read.value);
+            const syntax = personal || authorityOnly ? null : readCitationLocator(read.value, 0, {whole:true});
+            if (!personal && !authorityOnly && !syntax) fail('invalid-in-modifier', `“${read.value}” is not a legal citation or supported scope.`, start);
+            else if (syntax?.status === 'invalid' && read.status !== 'invalid') fail('invalid-citation','The citation operand is malformed.',start);
+            else if (syntax?.status === 'incomplete' && read.status !== 'incomplete') fail('incomplete-citation','Finish the citation operand.',start,true);
+            const leaf = {type:name, value:read.value,...(authorityOnly ? {authority:authorityOnly} : {})};
+            if (!personal && typeof options.citationResolver === 'function') {
+              try {
+                leaf.resolution = options.citationResolver(read.value);
+                if (leaf.resolution?.ok === false || leaf.resolution?.valid === false || ['invalid','incomplete'].includes(leaf.resolution?.status)) fail('invalid-citation', leaf.resolution?.error || 'The citation operand is not available.', start, leaf.resolution?.status === 'incomplete');
+              } catch (error) { fail('invalid-citation', String(error.message || error), start); }
+            }
+            leaves.push(leaf);
+            if (input[cursor] !== ',' || /\s/.test(input[cursor + 1] || '')) break;
+            cursor++;
+          } while (cursor <= input.length);
+          if (name === 'is') fail('retired-is-modifier', 'Use in:notes or in:highlights-exact instead of is:.', start);
+          scopeSpans.push({start,end:cursor,name,values});
+          if (leaves.length) tokens.push({type:'node',node:combine('or',leaves),start,end:cursor});
+          continue;
+        }
+        const operand = input.slice(cursor).match(/^[^\s()]+/)?.[0] || '';
+        cursor += operand.length;
+        if (name === 'common') {
+          commonEntries.push(parseCommonModifier(`common:${operand}`));
+          tokens.push({type:'common',start,end:cursor});
+        } else {
+          const parsed = parseHasModifier(`has:${operand}`);
+          if (parsed.error) errors.push(parsed.error);
+          else tokens.push({type:'node',node:{type:'has',kinds:parsed.values},start,end:cursor});
+        }
+        continue;
+      }
+      if (ch === ',') { fail('multiple-commands', 'Use the workspace parser for comma-separated commands.', cursor++); continue; }
+      let text = '', escaped = false, kind = ch === '"' ? 'phrase' : 'word';
+      if (kind === 'phrase') {
+        forcedSearch = true; cursor++;
+        while (cursor < input.length && input[cursor] !== '"') {
+          if (input[cursor] === '\\') { escaped = true; cursor++; if (cursor >= input.length) break; }
+          text += input[cursor++];
+        }
+        if (input[cursor] !== '"') fail('open-quote', 'The quoted phrase is not finished.', start, true);
+        else cursor++;
+      } else {
+        while (cursor < input.length && !/[\s(),"]/.test(input[cursor])) {
+          if (input[cursor] === '\\') { escaped = true; cursor++; if (cursor >= input.length) { fail('dangling-escape', 'Finish the escaped character.', cursor - 1, true); break; } }
+          text += input[cursor++];
+        }
+      }
+      if (!text) fail('empty-term', 'An empty quoted phrase cannot be searched.', start);
+      else tokens.push(!escaped && kind === 'word' && /^or$/i.test(text) ? {type:'or',start,end:cursor} : {type:'node',node:{type:'atom',kind,value:text,raw:input.slice(start,cursor),mode:'substring'},start,end:cursor});
     }
-    if (!legalBranches.length && ast.common?.present) errors.push(issue("common-without-legal-scope", "common: applies to legal text only."));
-    for (const group of [...extracted.groups, ...extracted.cites]) for (const item of group) {
-      if (PERSONAL_SCOPES.has(item.toLowerCase())) continue;
-      if (!/^(?:\d|§|INA|USC|U\.|CFR|C\.|statut(?:e|ory))/i.test(item)) errors.push(issue("invalid-in-modifier", `“${item}” is not a legal citation or supported scope.`));
+    function combine(type, children) { return children.length === 1 ? children[0] : {type,children}; }
+    let position = 0;
+    function primary(mode = 'substring') {
+      const token = tokens[position++];
+      if (!token) { fail('missing-expression', 'Finish the expression.', input.length, true); return null; }
+      if (token.type === 'not') { const child = primary(mode); return child?.type === 'not' ? child.child : child && {type:'not',child}; }
+      if (token.type === 'word-mode') return primary('word');
+      if (token.type === 'open') {
+        const opening = position - 1;
+        const child = sequence('or',mode);
+        const closing = tokens[position];
+        if (closing?.type !== 'close') { fail('open-parenthesis', 'The parenthesized expression is not finished.', token.start,true); return child; }
+        position++;
+        // Exactly two immediately adjacent enclosing pairs must span the same group.
+        const innerOpen = tokens[opening + 1], innerClose = tokens[position - 2];
+        if (innerOpen?.type === 'open' && innerOpen.start === token.end && innerClose?.type === 'close' && innerClose.end === closing.start && matchingClose.get(opening + 1) === position - 2) {
+          return {type:'one',children:child?.type === 'or' ? child.children : child ? [child] : []};
+        }
+        return child;
+      }
+      if (token.type === 'node') {
+        if (mode === 'word' && token.node.type !== 'atom') { fail('invalid-word-expression','word: applies to text terms.',token.start); return token.node; }
+        return token.node.type === 'atom' ? {...token.node,mode} : token.node;
+      }
+      fail(token.type === 'or' ? 'misplaced-or' : 'missing-expression', 'Expected a search expression.', token.start);
+      return null;
     }
-    const simpleScope = extracted.groups.length === 1 ? parseInModifier(`in:${extracted.groups[0].join(",")}`) : null;
-    const contentScopes = [...new Set(branches.flatMap(branch => branch.kind === "law" ? (branch.locations.length ? branch.locations.map(inferAuthority).map(a => a === "statute" ? "ina" : "cfr") : ["ina", "cfr"]) : [branch.kind]))];
-    const scope = hasExplicitScope ? simpleScope && !simpleScope.error ? simpleScope : { contentScopes, authorities, authority: authorities.length === 1 ? authorities[0] : null } : null;
-    const incomplete = ast.status === "incomplete" || errors.some(error => error.code === "missing-scope-value") || [...extracted.groups, ...extracted.cites].flat().some(v => (v.match(/\(/g) || []).length !== (v.match(/\)/g) || []).length);
-    return { ...ast, input, queryVersion: QUERY_VERSION, scope, scopeGroups: extracted.groups, citationGroups: extracted.cites, branches, scopeSpans: extracted.spans,
-      status: incomplete ? "incomplete" : errors.length ? "invalid" : "valid", ok: !incomplete && !errors.length, errors };
+    function sequence(type, mode) {
+      const children = [];
+      while (position < tokens.length && tokens[position].type !== 'close') {
+        if (tokens[position].type === 'common') { if (type !== 'and') fail('modifier-inside-group','Put common: outside alternative groups.',tokens[position].start); position++; continue; }
+        let child = primary(mode);
+        const alternatives = child ? [child] : [];
+        while (tokens[position]?.type === 'or') {
+          const operator = tokens[position++];
+          if (!tokens[position] || tokens[position].type === 'close') { fail('misplaced-or','OR must be followed by another expression.',operator.start); break; }
+          child = primary(mode); if (child) alternatives.push(child);
+        }
+        if (alternatives.length) {
+          if (type === 'or') children.push(...alternatives);
+          else children.push(combine('or',alternatives));
+        }
+      }
+      if (!children.length && type === 'or') fail('empty-group','A parenthesized expression cannot be empty.',tokens[position]?.start);
+      return combine(type,children);
+    }
+    const matchingClose = new Map(), stack = [];
+    tokens.forEach((token,index) => { if (token.type === 'open') stack.push(index); if (token.type === 'close' && stack.length) matchingClose.set(stack.pop(),index); });
+    const expression = sequence('and','substring');
+    if (position < tokens.length) fail('unmatched-close-parenthesis','A closing parenthesis has no opening parenthesis.',tokens[position].start);
+    const roots = expression.type === 'and' ? expression.children : [expression];
+    const groupValues = (node,type) => node.type === type ? [node.value] : node.type === 'or' && node.children.every(child => child.type === type) ? node.children.map(child => child.value) : null;
+    const scopeGroups = roots.map(node => groupValues(node,'in')).filter(Boolean);
+    const citationGroups = roots.map(node => groupValues(node,'cites')).filter(Boolean);
+    const has = roots.filter(node => node.type === 'has').map(node => ({kinds:node.kinds}));
+    const clauses = roots.flatMap(node => {
+      const alternatives = node.type === 'atom' ? [node] : node.type === 'or' && node.children.every(child => child.type === 'atom') ? node.children : null;
+      return alternatives ? [{type:'clause',operator:node.type === 'or' ? 'OR' : 'ATOM',alternatives:alternatives.map(({mode,...atom}) => mode === 'substring' ? atom : {...atom,mode})}] : [];
+    });
+    let branches;
+    // Legacy branch metadata is bounded and is never used to evaluate the tree.
+    const locations = scopeGroups.filter(group => group.length === 1 && !PERSONAL_SCOPES.has(group[0].toLowerCase())).flat();
+    const contents = [...new Set(scopeGroups.flat().filter(item => PERSONAL_SCOPES.has(item.toLowerCase())).map(item => item.toLowerCase()))];
+    branches = scopeGroups.length ? (contents.length ? contents : ['law']).map(kind => ({kind:kind.startsWith('highlights') ? 'law' : kind,locations,highlightMode:kind === 'highlights-exact' ? 'exact' : kind === 'highlights' ? 'presence' : null})) : [{kind:'law',locations:[],highlightMode:null},{kind:'notes',locations:[],highlightMode:null}];
+    if (scopeGroups.some(group => group.some(item => PERSONAL_SCOPES.has(item.toLowerCase())) && group.some(item => !PERSONAL_SCOPES.has(item.toLowerCase()))) && !branches.some(branch => branch.kind === 'law')) branches.unshift({kind:'law',locations,highlightMode:null});
+    const inferAuthority = location => normalizeAuthority(location) || (/c\.?\s*f\.?\s*r/i.test(location) || /^\d+\./.test(location) ? 'cfr' : 'statute');
+    const legalValues = scopeGroups.flat().filter(item => !PERSONAL_SCOPES.has(item.toLowerCase()) && item.toLowerCase() !== 'law');
+    const authorities = legalValues.length ? [...new Set(legalValues.map(inferAuthority))] : normalizeAuthorities(options.authorities);
+    const common = resolveCommonModifiers(commonEntries,authorities);
+    errors.push(...common.errors);
+    if (has.length && scopeGroups.length && branches.some(branch => branch.kind !== 'law')) fail('has-artifact-scope','has: filters legal text.',0);
+    if (has.length) branches = branches.filter(branch => branch.kind === 'law');
+    if (common.present && scopeGroups.length && !branches.some(branch => branch.kind === 'law')) fail('common-without-legal-scope','common: applies to legal text only.',0);
+    const simpleScope = scopeGroups.length === 1 ? parseInModifier(`in:${scopeGroups[0].join(',')}`) : null;
+    const scope = scopeGroups.length ? simpleScope && !simpleScope.error ? simpleScope : {contentScopes:[...new Set(branches.flatMap(branch => branch.kind === 'law' ? legalValues.map(inferAuthority).map(a => a === 'statute' ? 'ina' : 'cfr') : [branch.kind]))],authorities,authority:authorities.length === 1 ? authorities[0] : null} : null;
+    const status = incomplete ? 'incomplete' : errors.length ? 'invalid' : 'valid';
+    return {type:'search',input,status,ok:status === 'valid',queryVersion:QUERY_VERSION,expression,scope,scopeGroups,citationGroups,branches,scopeSpans,has,common,clauses,listing:null,forcedSearch,errors};
   }
 
   function migrateQuery(value, version = 1) {
     if (Number(version) >= QUERY_VERSION) return String(value || "");
-    const replacements = extractQueryScopes(value).spans.filter(span => span.name === "is" || (span.name === "in" && span.values.some(v => /^highlights$/i.test(v)))).map(span => ({
+    const replacements = extractQueryScopes(value).spans.filter(span => Number(version) < 2 && (span.name === "is" || (span.name === "in" && span.values.some(v => /^highlights$/i.test(v))))).map(span => ({
       start: span.start, end: span.end,
       value: `in:${span.values.map(v => /^highlights$/i.test(v) ? "highlights-exact" : v).join(",")}`
     }));
     let result = String(value || "");
     for (const item of replacements.reverse()) result = result.slice(0, item.start) + item.value + result.slice(item.end);
+    // These prefixes were ordinary text in older saved queries.
+    const operandSpans = extractQueryScopes(result).spans;
+    const literals = lexCommand(result).tokens.filter(token => !operandSpans.some(span => token.start >= span.start && token.start < span.end) && token.type === 'atom' && token.kind === 'word' && !token.escaped && /^(?:-|word:)/i.test(token.value));
+    for (const token of literals.reverse()) result = result.slice(0, token.start) + "\\" + result.slice(token.start);
     return result;
   }
   function escapePhrase(value) {
@@ -909,32 +860,36 @@
   function serializeAtom(atom) {
     if (atom?.kind === "phrase") return escapePhrase(atom.value);
     const value = String(atom?.value || "");
-    if (/^(?:or|not)$/i.test(value) || /^(?:in|is|cites|has|common):/i.test(value)) return `\\${value}`;
-    return value.replace(/([\\\s(),"])/g, "\\$1");
+    if (/^(?:or)$/i.test(value) || /^(?:in|is|cites|has|common|word):/i.test(value)) return `\\${value}`;
+    return value.replace(/([\\\s(),"])/g, "\\$1").replace(/^-/g, "\\-");
+  }
+
+  function serializeExpression(node, root = false) {
+    if (!node) return '';
+    if (node.type === 'atom') return `${node.mode === 'word' ? 'word:' : ''}${serializeAtom(node)}`;
+    if (node.type === 'in' || node.type === 'cites') return `${node.type}:${node.value}`;
+    if (node.type === 'has') return `has:${node.kinds.join(',')}`;
+    if (node.type === 'not') return `-${serializeExpression(node.child)}`;
+    const children = node.children || [];
+    if (node.type === 'and') return children.map(child => serializeExpression(child)).join(' ');
+    // Keep nested OR pairs separated so they cannot become exactly-one syntax.
+    const body = children.map(child => serializeExpression(child)).join(' ');
+    if (node.type === 'one') return `((${body.startsWith('(') && body.endsWith(')') ? ' ' + body + ' ' : body}))`;
+    return `(${body.startsWith('(') && body.endsWith(')') ? ' ' + body + ' ' : body})`;
   }
 
   function serializeCommand(ast, options = {}) {
-    if (!ast || ast.type !== "search" || ast.status !== "valid") return "";
-    const parts = [];
-    if (ast.queryVersion === QUERY_VERSION) {
-      for (const group of ast.scopeGroups || []) parts.push(`in:${group.join(",")}`);
-      for (const group of ast.citationGroups || []) parts.push(`cites:${group.join(",")}`);
+    if (!ast || ast.type !== 'search' || ast.status !== 'valid') return '';
+    const commonText = canonicalizeCommon(ast.common?.levels, {authorities:ast.common?.authorities || options.authorities,includeDeepest:options.includeDeepestCommon === true});
+    if (ast.expression) {
+      const roots = ast.expression.type === 'and' ? ast.expression.children : [ast.expression];
+      // Preserve the familiar scope/common/text order for simple searches.
+      const scope = roots.filter(node => node.type === 'in' || (node.type === 'or' && node.children.every(child => child.type === 'in')));
+      const serialize = node => node.type === 'or' && node.children.every(child => child.type === 'in') ? `in:${node.children.map(child => child.value).join(',')}` : serializeExpression(node);
+      return [...scope.map(serialize),commonText,...roots.filter(node => !scope.includes(node)).map(serialize)].filter(Boolean).join(' ');
     }
-    if (!ast.queryVersion && ast.scope?.contentScopes?.length) parts.push(`in:${ast.scope.contentScopes.map(value => value === "ina" ? "INA" : value === "cfr" ? "CFR" : value).join(",")}`);
-    else if (!ast.queryVersion && ast.scope?.authority === "statute") parts.push("in:INA");
-    else if (!ast.queryVersion && ast.scope?.authority === "cfr") parts.push("in:CFR");
-    const commonText = canonicalizeCommon(ast.common?.levels, {
-      authorities: ast.common?.authorities || (ast.scope ? [ast.scope.authority] : options.authorities),
-      includeDeepest: options.includeDeepestCommon === true
-    });
-    if (commonText) parts.push(commonText);
-    for (const clause of ast.has || []) if (clause.kinds?.length) parts.push(`has:${clause.kinds.join(",")}`);
-    for (const clause of ast.clauses || []) {
-      const alternatives = (clause.alternatives || []).map(serializeAtom);
-      if (!alternatives.length) continue;
-      parts.push(alternatives.length > 1 || clause.operator === "OR" ? `(${alternatives.join(" ")})` : alternatives[0]);
-    }
-    return parts.join(" ");
+    const scopes = (ast.scope?.contentScopes || []).map(value => value === 'ina' ? 'INA' : value === 'cfr' ? 'CFR' : value);
+    return [scopes.length ? `in:${scopes.join(',')}` : '',commonText,...(ast.has || []).map(item => `has:${item.kinds.join(',')}`),...(ast.clauses || []).map(clause => clause.alternatives.length > 1 ? `(${clause.alternatives.map(serializeAtom).join(' ')})` : serializeAtom(clause.alternatives[0]))].filter(Boolean).join(' ');
   }
 
   function canonicalizeCommand(value, options = {}) {
@@ -966,7 +921,7 @@
       if (token.type === "close") { depth = Math.max(0, depth - 1); continue; }
       if (token.type !== "atom" || token.kind !== "word" || token.escaped || depth > 0) continue;
       const value = normalizedWord(token.value);
-      if (/^(?:in|is|cites|has|common):/.test(value) || value === "or" || value === "not") return true;
+      if (/^-|^(?:in|is|cites|has|common|word):/.test(value) || value === "or") return true;
     }
     return false;
   }

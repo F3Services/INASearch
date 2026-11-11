@@ -1,7 +1,7 @@
 /* Blank profile embedded at build time. User data is saved in INASearch_Data.json. */
 window.INA_SEARCH_PROFILE = {
   "schemaVersion": 5,
-  "queryVersion": 2,
+  "queryVersion": 3,
   "profileId": "b28a83da-7f4a-4b1d-91cf-7bd72b7b3372",
   "createdAt": "2026-07-30T00:00:00.000Z",
   "updatedAt": null,
@@ -35,6 +35,11 @@ window.INA_SEARCH_PROFILE = {
     "scrollUpdatesSearch": false,
     "scrollSearchDepth": 2,
     "selectionUpdatesSearch": true,
+    "includeSameSectionJumpsInHistory": true,
+    "footnotesAfterCitation": false,
+    "footnoteGroupDepth": 0,
+    "sameSectionReferenceAction": "jump",
+    "differentSectionReferenceAction": "jump",
     "pageViewOffsetPercent": 3,
     "mainNavigatorCollapsed": false,
     "citationCopyPreface": "[citation] - [text]",

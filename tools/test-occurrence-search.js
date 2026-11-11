@@ -198,10 +198,10 @@ async function syntheticTests() {
   assert(cfrSection && cfrSection.parentId, "Hierarchy aggregates do not expose their parent identity for tree reconstruction.");
 
   const boolean = occurrence.compileQuery("alpha OR gamma beta");
-  assert.deepStrictEqual(boolean.clauses.map(clause => clause.alternatives.length), [2, 1], "Flat OR precedence changed.");
-  assert.throws(() => occurrence.compileQuery("((alpha beta))"), /Nested/, "Nested Boolean groups were accepted.");
-  for (const malformed of ["(OR alpha)", "(alpha OR)", "(alpha OR OR beta)"]) assert.throws(() => occurrence.compileQuery(malformed), /OR/, `Malformed flat OR group was accepted: ${malformed}`);
-  assert.throws(() => occurrence.compileQuery("alpha NOT beta"), /NOT is not supported/, "NOT was silently accepted by the occurrence compiler.");
+  assert.deepStrictEqual(boolean.expression.children.map(child => child.type), ["or", "atom"], "Flat OR precedence changed.");
+  assert.strictEqual(occurrence.compileQuery("((alpha beta))").expression.type, "one", "Exactly-one groups must use the shared grammar.");
+  for (const malformed of ["(OR alpha)", "(alpha OR)", "(alpha OR OR beta)"]) assert.throws(() => occurrence.compileQuery(malformed), /OR|expression/, `Malformed flat OR group was accepted: ${malformed}`);
+  assert(occurrence.compileQuery("alpha NOT beta").atoms.some(atom => atom.normalized === "not"), "NOT must remain an ordinary term.");
   assert.strictEqual(occurrence.compileQuery("\\NOT").atoms[0].normalized, "not", "An escaped NOT token was treated as an operator.");
   const booleanResult = occurrence.search(projection, boolean, { authorities: "cfr", common: { cfr: "section" } });
   assert.strictEqual(booleanResult.buckets.length, 1, "Flat positive Boolean matching failed.");
@@ -222,13 +222,13 @@ async function syntheticTests() {
   const nearestResult = occurrence.search(projection, "(farword nearword) targetword", { authorities: "cfr", common: { cfr: "section" } });
   const nearestRows = nearestResult.materializeOccurrences({ limit: 20 }).rows;
   const targetRow = nearestRows.find(row => row.atom.normalized === "targetword");
-  assert.strictEqual(targetRow?.evidence?.[0]?.atom?.normalized, "nearword", "Boolean materialization did not choose the nearest alternative evidence.");
+  assert(targetRow && nearestRows.some(row => row.atom.normalized === "nearword" && row.groupId === targetRow.groupId), "Boolean groups must retain independently addressable alternative evidence.");
 
   const contiguousResult = occurrence.search(projection, "beta repeated", { authorities: "cfr" });
   const contiguousRows = contiguousResult.materializeOccurrences({ sectionId: contiguousResult.sections[0].id, limit: 20 }).rows;
   assert(contiguousRows.some(row => row.snippets?.length === 1 && row.snippets[0].parts?.filter(part => part.match).length >= 2), "Nearby atomic matches were not composed into one contiguous text block.");
   const splitRows = sectionAnd.materializeOccurrences({ sectionId: sectionAnd.sections[0].id, limit: 20 }).rows;
-  assert(splitRows.some(row => row.snippets?.length >= 2 && row.snippets.every(snippet => snippet.leadingEllipsis || snippet.trailingEllipsis)), "Separated atomic matches were not divided into independently elided text allowances.");
+  assert(new Set(splitRows.map(row => row.path.join("/"))).size > 1 && splitRows.every(row => row.snippets?.length === 1), "Separated grouped matches must retain one independently located context per occurrence.");
 
   assert.strictEqual(beta.stats.materializedOccurrences, 0, "Occurrences were eagerly materialized.");
   const page = beta.materializeOccurrences({ start: 1, limit: 2, contextCharacters: 24 });

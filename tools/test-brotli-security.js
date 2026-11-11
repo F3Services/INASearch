@@ -8,6 +8,17 @@ const crypto = require("node:crypto");
 const { test } = require("node:test");
 const { buildBrotliRuntime } = require("./build-brotli");
 const hash = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
+test("embedded decoder uses a Rust Brotli release with the block-switch fix", () => {
+  const manifest = require("../src/brotli/manifest.json");
+  const cargoToml = fs.readFileSync(require.resolve("./brotli-decoder/Cargo.toml"), "utf8");
+  const cargoLock = fs.readFileSync(require.resolve("./brotli-decoder/Cargo.lock"), "utf8");
+  const pinned = cargoToml.match(/^brotli-decompressor\s*=\s*"=(\d+\.\d+\.\d+)"/m)?.[1];
+  const locked = cargoLock.match(/\[\[package\]\]\s+name = "brotli-decompressor"\s+version = "(\d+\.\d+\.\d+)"/)?.[1];
+  assert(pinned, "The decoder must pin a Brotli version.");
+  assert(pinned.localeCompare("6.2.0", "en", { numeric: true }) >= 0, "Brotli must include the invalid block-switch fix.");
+  assert.equal(locked, pinned);
+  assert.equal(manifest.version, pinned);
+});
 function runtime() {
   const context = vm.createContext({ WebAssembly, Uint8Array, TextDecoder, TextEncoder, atob, Blob, Response, crypto: crypto.webcrypto });
   vm.runInContext(buildBrotliRuntime(), context);
