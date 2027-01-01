@@ -36,6 +36,13 @@ function parseHistoricalUnits(units) {
   return { body, ...(preamble ? { preamble } : {}) };
 }
 
+function dayBeforeIsoDate(isoDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ""))) return "";
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
 function applyHistoricalIna(corpus, data = readHistoricalIna()) {
   corpus.corpusVersion = "2026.09.19-historical.4";
   if (!corpus.approvedDomains.includes("tile.loc.gov")) corpus.approvedDomains.push("tile.loc.gov");
@@ -57,7 +64,11 @@ function applyHistoricalIna(corpus, data = readHistoricalIna()) {
     section.status = record.status || "repealed";
     const capture = data.captures.find(c => c.file.endsWith(`/${record.sourceFile}`));
     const { units, ...metadata } = record;
-    section.historical = { ...metadata, sourceSha256: capture.sha256, sourceArtifact: capture.file, sourceCapturedAt: capture.capturedAt };
+    const effectiveEnd = dayBeforeIsoDate(record.repealEffectiveDate || record.transferEffectiveDate);
+    const verifiedInterval = /^\d{4}-\d{2}-\d{2}$/.test(record.lastAmendmentDate || "") && effectiveEnd && record.lastAmendmentDate <= effectiveEnd
+      ? { reviewStatus: record.reviewStatus || "visually-reviewed", validFromDate: record.validFromDate || record.lastAmendmentDate, validThroughDate: record.validThroughDate || effectiveEnd }
+      : {};
+    section.historical = { ...metadata, ...verifiedInterval, sourceSha256: capture.sha256, sourceArtifact: capture.file, sourceCapturedAt: capture.capturedAt };
     // Keep the current House source, repeal heading and editorial notes intact.
     const row = corpus.inaCrosswalk.find(r => r.inaSection === record.inaSection);
     if (row) {

@@ -86,14 +86,14 @@ test("a profile save already past staging cannot recreate recovery copies after 
 });
 
 function applicationFixture({ failedSave = false, failedClear = false } = {}) {
-  const events = [], profile = { notes: ["old note"], preferences: { automaticCfrUpdates: true } };
+  const events = [], profile = { notes: ["old note"], preferences: { theme: "dark" } };
   let finishSave, finishStop;
   const save = new Promise(resolve => { finishSave = resolve; });
   const stopped = new Promise(resolve => { finishStop = resolve; });
   const state = { view: "search", profileChanged: false, saveQueue: Promise.resolve(), searchWorkerClient: { terminate() { events.push("worker-stopped"); } } };
   const box = { state, profile, document: { body: { inert: false } }, els: { search: { value: "214.1a4" }, resetEverythingButton: { disabled: false, focus() {} }, resetSettingsButton: { disabled: false }, savingMenuModal: {} },
     stopCorpusMaintenance: () => { events.push("stop-requested"); return stopped; }, clearTimeout() {},
-    resetProfileContentToDefaults: () => { profile.notes = []; profile.preferences = { automaticCfrUpdates: false }; },
+    resetProfileContentToDefaults: () => { profile.notes = []; profile.preferences = { theme: "light" }; },
     insertedReferenceMaterializedKeys: new Set(), resetAnnotationIndex() {}, applyThemePreference() {}, syncCitationJumpAnimationPreference() {}, syncAppearanceControls() {},
     markProfileChanged: () => { state.profileChanged = true; }, updateProfileSummary() {}, renderSavingMenu() {},
     openClearedSearchHierarchy() {}, applySearchQuery() {}, refreshStatutoryCitationDisplay() {}, refreshLegalNavigatorVisibility() {}, syncNavigationDepthSettings() {}, rerenderOccurrenceExpansionPreference() {}, rerenderAllInsertedReferenceGroups() {},
@@ -104,7 +104,7 @@ function applicationFixture({ failedSave = false, failedClear = false } = {}) {
   return { reset, events, state, profile, document: box.document, finishSave, finishStop };
 }
 
-test("reset waits for the updater and saved defaults before clearing caches and reloading", async () => {
+test("reset waits for background maintenance and saved defaults before clearing caches and reloading", async () => {
   const f = applicationFixture();
   const pending = f.reset();
   await new Promise(setImmediate);
@@ -113,7 +113,7 @@ test("reset waits for the updater and saved defaults before clearing caches and 
   f.finishStop(); await new Promise(setImmediate);
   assert(f.events.includes("save-started")); assert(!f.events.includes("caches-cleared"));
   f.finishSave(); await pending;
-  assert.deepEqual(f.profile.notes, []); assert.equal(f.profile.preferences.automaticCfrUpdates, false);
+  assert.deepEqual(f.profile.notes, []); assert.equal(f.profile.preferences.theme, "light");
   assert(f.events.indexOf("worker-stopped") < f.events.indexOf("caches-cleared"));
   assert(f.events.indexOf("save-finished") < f.events.indexOf("caches-cleared"));
   assert(f.events.indexOf("caches-cleared") < f.events.indexOf("reload"));

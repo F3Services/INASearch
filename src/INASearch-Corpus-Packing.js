@@ -5,7 +5,8 @@
   const FORMAT = "compact-v1";
   const EMPTY_REFERENCE_ARRAYS = new Set([
     "references", "headingReferences", "preambleReferences", "sourceCreditReferences",
-    "xReferences", "authorityReferences", "sourceReferences", "textFootnoteReferences"
+    "xReferences", "authorityReferences", "sourceReferences", "textFootnoteReferences",
+    "times", "continuationTimes", "headingTimes", "preambleTimes", "xTimes", "captionTimes"
   ]);
   const CONTEXT_CODES = Object.freeze({ "source credit": "s", "statutory note": "n", "operative text": "o" });
   const CODE_CONTEXTS = Object.freeze({ s: "source credit", n: "statutory note", o: "operative text" });
@@ -430,6 +431,10 @@
         const middle = section.url.slice(partUrl.length, -ending.length);
         if (middle) section._u = middle;
       } else if (section.url) section._u = section.url;
+      const defaultPartId = `${section.title}:${String(section.section).split(".")[0]}`;
+      if (section.partId && section.partId !== defaultPartId) {
+        section._p = String(section.partId).slice(String(section.title).length + 1);
+      }
       delete section.id;
       delete section.partId;
       delete section.url;
@@ -500,11 +505,13 @@
     }
     for (const section of cfr?.sections || []) {
       section.id = `${section.title}:${section.section}`;
-      section.partId = `${section.title}:${String(section.section).split(".")[0]}`;
+      const partToken = section._p || String(section.section).split(".")[0];
+      section.partId = `${section.title}:${partToken}`;
+      delete section._p;
       const part = parts.get(section.partId);
       section.url = String(section._u || "").startsWith("https://")
         ? section._u
-        : `${part?.url || `https://www.ecfr.gov/current/title-${section.title}/part-${String(section.section).split(".")[0]}`}${section._u || ""}/section-${section.section}`;
+        : `${part?.url || `https://www.ecfr.gov/current/title-${section.title}/part-${partToken}`}${section._u || ""}/section-${section.section}`;
       delete section._u;
       if (part) part.sectionIds.push(section.id);
       hydrateCfrBlocks(section.blocks);

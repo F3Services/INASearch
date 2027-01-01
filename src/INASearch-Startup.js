@@ -125,20 +125,35 @@
     const query = decoded.query;
     if (String(query || "").trim() || !data) return;
     const system = profile?.preferences?.statutoryNavigationSystem === "usc" ? "usc" : "ina";
+    const prioritize = profile?.preferences?.prioritizeInaAnd8Cfr !== false;
     const escape = escapeHtml;
-    const rows = values => values.map(([id, citation, heading, badges, size = "top"]) => hierarchyRowHtml({
+    const rows = values => (values || []).map(([id, citation, heading, badges, size = "top"]) => hierarchyRowHtml({
       id, citation, size,
       label: `<span class="hierarchy-citation">${escape(citation)}</span><span class="hierarchy-heading-with-status">${(badges || []).map(([label, kind]) => `<span class="hierarchy-status hierarchy-status-title ${kind}">${escape(label)}</span>`).join(" ")} <span class="hierarchy-heading">${escape(heading)}</span></span>`
     })).join("");
     const actions = root => `<div class="hierarchy-page-actions"><button class="button small" type="button" data-hierarchy-expand-all="${root}">Expand All</button><button class="button small" type="button" data-hierarchy-collapse-all="${root}">Collapse All</button></div>`;
-    const header = (label, url, title, description, id) => `<button class="authority-browse-source" type="button" data-open-url="${escape(url)}">${label} <span aria-hidden="true">↗</span></button><h2 class="authority-browse-title" id="${id}">${title}</h2><div class="authority-browse-footer"><p class="authority-browse-meta">${description}</p></div>`;
-    const root = system === "ina" ? "ina:root" : "usc:title:8";
-    document.getElementById("authorityBrowseHeader").innerHTML = header(system === "ina" ? "GovInfo INA structure" : "House U.S. Code", data.urls[system], system === "ina" ? "INA" : "8 U.S.C.", system === "ina" ? "Immigration and Nationality Act" : "Aliens and Nationality", "authorityBrowseTitle") + actions(root);
+    const header = (label, url, title, description, id) => `${url ? `<button class="authority-browse-source" type="button" data-open-url="${escape(url)}">${label} <span aria-hidden="true">↗</span></button>` : ""}<h2 class="authority-browse-title" id="${id}">${title}</h2><div class="authority-browse-footer"><p class="authority-browse-meta">${description}</p></div>`;
     const list = document.getElementById("resultList");
-    list.innerHTML = `<div class="hierarchy-list" role="list">${rows(data[system])}</div><section class="home-cfr-index" aria-labelledby="homeCfrTitle"><header class="authority-browse-header">${header("eCFR", "https://www.ecfr.gov/current", "CFR", "Code of Federal Regulations", "homeCfrTitle")}${actions("cfr:root")}</header><div class="hierarchy-list" role="list" aria-label="CFR index">${rows(data.cfr)}</div></section>`;
-    if (data.referencedUsc?.length) list.insertAdjacentHTML("beforeend", `<section class="home-cfr-index" aria-labelledby="homeRelatedUscTitle"><header class="authority-browse-header"><h2 class="authority-browse-title" id="homeRelatedUscTitle">Referenced U.S. Code</h2><div class="authority-browse-footer"><p class="authority-browse-meta">Sections cited by the statutory text of the INA</p></div>${actions("referenced-usc")}</header><div class="hierarchy-list" role="list" aria-label="Referenced U.S. Code index">${rows(data.referencedUsc)}</div></section>`);
+    const referencedRows = data.referenced?.length ? data.referenced : data.referencedUsc || [];
+    const referencedSectionHtml = referencedRows.length
+      ? `<section class="home-cfr-index" aria-labelledby="homeReferencedTitle"><header class="authority-browse-header"><h2 class="authority-browse-title" id="homeReferencedTitle">Referenced Material</h2><div class="authority-browse-footer"><p class="authority-browse-meta">Provisions included via citation and authority tags</p></div>${actions("home-referenced")}</header><div class="hierarchy-list" role="list" aria-label="Referenced Material index">${rows(referencedRows)}</div></section>`
+      : "";
+    let root;
+    if (prioritize) {
+      root = system === "ina" ? "ina:root" : "usc:title:8";
+      document.getElementById("authorityBrowseHeader").innerHTML = header(system === "ina" ? "GovInfo INA structure" : "House U.S. Code", data.urls[system], system === "ina" ? "INA" : "8 U.S.C.", system === "ina" ? "Immigration and Nationality Act" : "Aliens and Nationality", "authorityBrowseTitle") + actions(root);
+      const cfr8Rows = data.cfr8?.length ? data.cfr8 : data.cfr || [];
+      list.innerHTML = `<div class="hierarchy-list" role="list">${rows(data[system])}</div><section class="home-cfr-index" aria-labelledby="home8CfrTitle"><header class="authority-browse-header">${header("eCFR", "https://www.ecfr.gov/current/title-8", "8 CFR", "Aliens and Nationality", "home8CfrTitle")}${actions("home-8cfr")}</header><div class="hierarchy-list" role="list" aria-label="8 CFR index">${rows(cfr8Rows)}</div></section>${referencedSectionHtml}`;
+      list.setAttribute("aria-label", `${system === "ina" ? "INA" : "8 U.S.C."} and 8 CFR index`);
+    } else {
+      root = "home:unprioritized";
+      document.getElementById("authorityBrowseHeader").innerHTML = header("House U.S. Code", "https://uscode.house.gov", "U.S. Code", "United States Code", "authorityBrowseTitle") + actions("home-direct-usc");
+      const uscTitleRows = data.uscTitle8?.length ? data.uscTitle8 : [];
+      const cfrTitleRows = data.cfrTitle8?.length ? data.cfrTitle8 : data.cfr || [];
+      list.innerHTML = `<div class="hierarchy-list" role="list">${rows(uscTitleRows)}</div><section class="home-cfr-index" aria-labelledby="homeCfrTitle"><header class="authority-browse-header">${header("eCFR", "https://www.ecfr.gov/current", "CFR", "Code of Federal Regulations", "homeCfrTitle")}${actions("home-direct-cfr")}</header><div class="hierarchy-list" role="list" aria-label="CFR index">${rows(cfrTitleRows)}</div></section>${referencedSectionHtml}`;
+      list.setAttribute("aria-label", "U.S. Code and CFR index");
+    }
     list.setAttribute("role", "group");
-    list.setAttribute("aria-label", `${system === "ina" ? "INA" : "8 U.S.C."} and CFR index`);
     list.removeAttribute("aria-busy");
     list.dataset.openingRoot = root;
     const rail = document.getElementById("mainReaderActions");
@@ -319,5 +334,135 @@
     window.INA_SEARCH_MARK_PERFORMANCE?.("opening-content-ready", { chunks: requested?.length ?? record.chunks.length, source: "indexeddb" });
     return corpus;
   }
-  globalThis.INASearchStartup = Object.freeze({ register, waitForData, decode, decodeLocation, encodeQueryFragment, openingChunks, openCachedCorpus, showOpeningIndex, hierarchyRowHtml, adoptOpeningIndex });
+  async function fetchBundleJson(url, fetchOptions = undefined) {
+    const response = await fetch(url, { credentials: "omit", ...(fetchOptions || {}) });
+    if (!response.ok) throw new Error(`Failed to fetch corpus bundle (${response.status}): ${url}`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    // When served with Content-Encoding: br, the browser already decompressed
+    // the payload into UTF-8 JSON (starts with `{` = 0x7b). When fetched from
+    // static local servers without Content-Encoding: br, fall back to INASearchBrotli.
+    let startIdx = 0;
+    while (startIdx < bytes.byteLength && (bytes[startIdx] === 0x20 || bytes[startIdx] === 0x0a || bytes[startIdx] === 0x0d || bytes[startIdx] === 0x09)) startIdx += 1;
+    if (bytes[startIdx] === 0x7b || bytes[startIdx] === 0x5b) {
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    }
+    if (globalThis.INASearchBrotli?.decode) {
+      const decoded = await globalThis.INASearchBrotli.decode(bytes, Math.max(bytes.byteLength * 24, 64 * 1024 * 1024));
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decoded));
+    }
+    throw new Error(`Received raw Brotli bytes for ${url} without inline decompression.`);
+  }
+
+  function createShardLruHydrator(corpus, storage, maxHotShards = 24) {
+    const lruOrder = [];
+    const inflight = new Map();
+    const touch = shardId => {
+      const idx = lruOrder.indexOf(shardId);
+      if (idx >= 0) lruOrder.splice(idx, 1);
+      lruOrder.push(shardId);
+      while (lruOrder.length > maxHotShards) {
+        const oldest = lruOrder.shift();
+        if (oldest) globalThis.INASearchCorpusShards?.evictDeferredShardFromCorpus?.(corpus, oldest);
+      }
+    };
+    return {
+      async ensureRecordHydrated(record) {
+        const shardId = record?._deferredShardId;
+        if (!shardId) return record;
+        if (!inflight.has(shardId)) {
+          inflight.set(shardId, (async () => {
+            const rawShard = await storage.loadCorpusShard(shardId);
+            if (!rawShard) throw new Error(`Cached shard ${shardId} is unavailable offline.`);
+            globalThis.INASearchCorpusShards.hydrateDeferredShardIntoCorpus(corpus, rawShard, shardId);
+            touch(shardId);
+          })().finally(() => inflight.delete(shardId)));
+        }
+        await inflight.get(shardId);
+        return record;
+      }
+    };
+  }
+
+  async function assembleCachedModularCorpus(selection, options = {}) {
+    const storage = options.storage || globalThis.INASearchStorage;
+    const packing = options.packing || globalThis.INASearchCorpusPacking;
+    const shardsApi = options.shards || globalThis.INASearchCorpusShards;
+    if (!storage || !packing || !shardsApi) throw new Error("Modular corpus runtime dependencies are unavailable.");
+    const rawCoreMeta = await storage.loadCorpusShard("core-meta");
+    if (!rawCoreMeta) return null;
+    const corpus = rawCoreMeta._pack ? packing.hydratePackedCorpus(rawCoreMeta) : rawCoreMeta;
+    shardsApi.attachShardMetadata(corpus);
+    corpus.title8 = { ...(corpus.title8 || {}), sections: [] };
+    corpus.referencedUsc = { ...(corpus.referencedUsc || {}), titles: [] };
+    corpus.cfr = { ...(corpus.cfr || {}), parts: [], sections: [], appendices: [] };
+
+    const selectedKeysSet = new Set(selection.selectedKeys || []);
+    const shardDescs = new Map((selection.requiredShards || []).map(s => [s.id, s]));
+    const maxHotBytes = Number.isFinite(options.maxHotBytes) ? options.maxHotBytes : shardsApi.HOT_CORPUS_MAX_BYTES;
+    let hotBytesUsed = 0;
+
+    for (const shardId of selection.requiredShardIds || []) {
+      const rawShard = await storage.loadCorpusShard(shardId);
+      if (!rawShard) return null; // Incomplete cache -> caller can sync or fall back
+      const estBytes = Number(shardDescs.get(shardId)?.uncompressedBytes) || 1_500_000;
+      const deferHeavy = hotBytesUsed + estBytes > maxHotBytes;
+      if (!deferHeavy) hotBytesUsed += estBytes;
+      shardsApi.mergeShardIntoCorpus(corpus, rawShard, {
+        shardId,
+        selectedKeys: selectedKeysSet.size ? selectedKeysSet : null,
+        deferHeavy
+      });
+    }
+    shardsApi.finalizeModularCorpus(corpus);
+    corpus._lruHydrator = createShardLruHydrator(corpus, storage);
+    return corpus;
+  }
+
+  async function bootstrapHostedDefaultCorpus(baseUrl = "./corpus", options = {}) {
+    const storage = options.storage || globalThis.INASearchStorage;
+    const catalogApi = options.catalogApi || globalThis.INASearchCorpusCatalog;
+    const cleanBase = String(baseUrl || "./corpus").replace(/\/+$/, "");
+    const [catalog, preset] = await Promise.all([
+      fetchBundleJson(`${cleanBase}/catalog.json.br`),
+      fetchBundleJson(`${cleanBase}/preset-default.json.br`)
+    ]);
+    await storage.saveCorpusCatalog(catalog);
+    await storage.saveCorpusShard("core-meta", preset.coreMeta, {
+      tier: "core",
+      corpusVersion: catalog.corpusVersion,
+      expectedUncompressedBytes: catalog.coreMeta?.ub,
+      expectedSha256: catalog.coreMeta?.sha
+    });
+    const indexed = catalogApi.indexCatalog(catalog);
+    for (const [shardId, shardObj] of Object.entries(preset.shards || {})) {
+      const desc = indexed.shardById.get(shardId);
+      await storage.saveCorpusShard(shardId, shardObj, {
+        tier: desc?.tier || shardObj.tier || "core",
+        corpusVersion: catalog.corpusVersion,
+        expectedUncompressedBytes: desc?.uncompressedBytes,
+        expectedSha256: desc?.uncompressedSha256
+      });
+    }
+    const evaluation = catalogApi.evaluateCorpusTable(catalog, preset.rules || catalogApi.DEFAULT_CORPUS_RULES);
+    const selection = {
+      corpusVersion: catalog.corpusVersion,
+      rules: [...(preset.rules || catalogApi.DEFAULT_CORPUS_RULES)],
+      requiredShardIds: evaluation.requiredShardIds,
+      requiredShards: evaluation.requiredShards,
+      selectedKeys: [...evaluation.selectedKeys],
+      referencedKeys: [...evaluation.referencedKeys],
+      hasExtended: evaluation.hasExtended,
+      totalSections: evaluation.totalSections,
+      totalCompressedBytes: evaluation.totalCompressedBytes,
+      syncedAt: new Date().toISOString()
+    };
+    await storage.saveModularSelection(selection);
+    return { catalog, selection, corpus: await assembleCachedModularCorpus(selection, options) };
+  }
+
+  globalThis.INASearchStartup = Object.freeze({
+    register, waitForData, decode, decodeLocation, encodeQueryFragment, openingChunks, openCachedCorpus,
+    showOpeningIndex, hierarchyRowHtml, adoptOpeningIndex,
+    fetchBundleJson, createShardLruHydrator, assembleCachedModularCorpus, bootstrapHostedDefaultCorpus
+  });
 })();

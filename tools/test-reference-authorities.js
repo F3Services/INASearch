@@ -57,7 +57,8 @@ for (const text of [
 const parallelIna = check('section 258 of the INA (8 U.S.C. 1288)',[],[],{title:'20',part:'655',section:'655.600'});
 assert(!parallelIna.some(ref=>ref.text==='INA (8'||ref.inaSection==='8'), 'The opening parenthesis of a USC parallel is not a parenthesized INA section');
 const redesignation = check('under section 242 or 242A (redesignated as section 238) of the Act (as in effect prior to April 1, 1997)', [], [], {title:'8',chapter:'V',part:'1245',section:'1245.22'});
-assert.equal(redesignation.find(ref=>ref.text==='section 242')?.resolution,'unresolved', 'A historical date scopes the original coordinated list across a redesignation parenthesis');
+assert.equal(redesignation.find(ref=>ref.text==='section 242')?.resolution,'official-source-only', 'A historical date routes pre-IIRIRA INA 242 across a redesignation parenthesis to the 1995 U.S. Code archive');
+assert.equal(redesignation.find(ref=>ref.text==='section 242')?.targetEdition,'1995');
 assert.equal(redesignation.find(ref=>ref.text==='section 238')?.targetSection,'1228', 'The separately named redesignated provision retains its identity');
 const classificationTableContext = {title:'8',chapter:'I',part:'214',section:'214.1',path:[],tableHeaders:['Section','Designation'],tableColumn:0};
 check('Authority: 8 U.S.C. 1101 and note, 1102, 1103; 1182; 1440 and note, and 1440-1; 22 U.S.C. 2651a.', [
@@ -502,8 +503,8 @@ assert(!pre1990Ina[0].targetEdition,'Do not label a missing historical paragraph
 const mixedVersions=check('In accordance with former section 242 of the Act (before amended by section 306 of the IIRIRA of 1996, Div. C, Public Law 104-208) or current sections 235(b), 238, and 240 of the Act.',[
  ['section 242 of the Act',['ina','8','1252',[]]],['sections 235(b)',['ina','8','1225',['b']]],['238',['ina','8','1228',[]]]
 ],[],{kind:'cfr',title:'8',chapter:'I',part:'212',section:'212.6'});
-assert.equal(mixedVersions.find(r=>r.inaSection==='242').resolution,'unresolved','An exact pre-amendment version cannot be assumed to equal the 1994 annual edition');
-assert(!mixedVersions.find(r=>r.inaSection==='242').targetEdition);
+assert.equal(mixedVersions.find(r=>r.inaSection==='242').resolution,'official-source-only','Former INA 242 before IIRIRA section 306 routes to the verified 1995 historical archive');
+assert.equal(mixedVersions.find(r=>r.inaSection==='242').targetEdition,'1995');
 assert(!mixedVersions.some(r=>['235','238','240'].includes(r.inaSection)&&r.targetEdition),'Former qualifier must not leak to the current coordinated list');
 const formerWithholding=check('denial of withholding of deportation under section 243(h)(2) of the Act.',[
  ['section 243(h)(2) of the Act',['ina','8','1253',['h','2']]]
@@ -912,7 +913,9 @@ check('paragraph (1) of section 201(b) of this title', [['(1)',['public-law','10
 
 const oldProceedings=check('section 242 or 242A of the Act (as in effect prior to April 1, 1997)',[],[],{title:'8',chapter:'V',part:'1245',section:'1245.10'});
 assert.equal(oldProceedings.filter(r=>r.inaSection).length,2);
-assert(oldProceedings.every(r=>r.resolution==='unresolved'),'A coordinated INA proceedings list shares its expressly stated former date');
+assert.equal(oldProceedings.find(r=>r.inaSection==='242')?.resolution,'official-source-only','Pre-IIRIRA INA 242 in a coordinated list routes to the 1995 historical archive');
+assert.equal(oldProceedings.find(r=>r.inaSection==='242')?.targetEdition,'1995');
+assert.equal(oldProceedings.find(r=>r.inaSection==='242A')?.resolution,'local','Verified offline historical INA 242A resolves locally for prior to April 1, 1997');
 
 const amendmentActText = 'section 9 of the Immigration and Nationality Act Amendments of 1976';
 const amendmentAct = check(amendmentActText, [], ['ina'], { title:'8', part:'204', section:'204.7' });

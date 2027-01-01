@@ -12,16 +12,17 @@
  */
 (function (root, factory) {
   "use strict";
-  const api = factory(typeof module !== "undefined" && module.exports ? require("./INASearch-USLM") : root.INA_SEARCH_USLM);
+  const uslm = typeof module !== "undefined" && module.exports ? require("./INASearch-USLM") : root.INA_SEARCH_USLM;
+  const api = factory(uslm);
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.INA_SEARCH_OCCURRENCE = api;
 })(typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : this, function (presentation) {
   "use strict";
 
   const SCHEMA_VERSION = 2;
-  // Child insertion boundaries change fragment order and source ranges.
-  const PERSISTED_PROJECTION_SCHEMA_VERSION = 3;
-  const SEARCH_ALGORITHM_VERSION = `occurrence-${SCHEMA_VERSION}-expression-11`;
+  // Child insertion boundaries, time-mention indexing, and CFR effective-date promotion change projection fragments.
+  const PERSISTED_PROJECTION_SCHEMA_VERSION = 4;
+  const SEARCH_ALGORITHM_VERSION = `occurrence-${SCHEMA_VERSION}-expression-12`;
   const DEFAULT_SLICE_MS = 8;
   const STATUTE_DEPTHS = Object.freeze({
     section: 0, subsection: 1, paragraph: 2, subparagraph: 3, clause: 4,
@@ -369,10 +370,11 @@
     return input;
   }
 
-  function packedReferences(corpus, source, property, code, field) {
+  function packedReferences(corpus, source, property, code, field, recordRoot = null) {
     if (Array.isArray(source?.[property])) return source[property];
     const packed = source?._lr?.[code];
     if (!packed) return [];
+    const lrPacking = source?._lrPack || recordRoot?._lrPack || corpus?.legalReferencePacking;
     const references = typeof packed === "string" ? packed.split(";").filter(Boolean).map(item => item.split(",").map(Number)) : packed;
     const families = { u: "usc", i: "ina", c: "cfr", p: "public-law", s: "statutes-at-large", f: "federal-register", "?": "unknown" };
     let previousEnd = 0;
@@ -382,12 +384,12 @@
       previousEnd = end;
       const text = String(source?.[field] || "").slice(start, end);
       if (Array.isArray(reference) && reference[0] === 0) {
-        const houseHref = expandedHouseHref(corpus?.legalReferencePacking?.houseHrefs?.[reference[3]] || "");
+        const houseHref = expandedHouseHref(lrPacking?.houseHrefs?.[reference[3]] || "");
         const match = houseHref.match(/^\/us\/usc\/t([^/]+)\/s([^/]+)(?:\/(.*))?$/);
         return match ? { family: "usc", targetTitle: match[1], targetSection: match[2], targetPath: match[3] ? match[3].split("/").filter(Boolean) : [], resolution: Number(reference[4]) === 2 ? "unresolved" : "local", start, end, text } : { resolution: "unresolved", start, end, text };
       }
       if (!Array.isArray(reference)) return { ...reference, start, end, text: reference.text || text };
-      const rawTarget = corpus?.legalReferencePacking?.legalTargets?.[reference[3]] || [];
+      const rawTarget = lrPacking?.legalTargets?.[reference[3]] || [];
       const target = typeof rawTarget === "string" ? rawTarget.split("|") : rawTarget;
       return {
         family: families[target[0]] || "unknown",
@@ -399,6 +401,27 @@
         start, end, text
       };
     });
+  }
+
+
+  function packedTimes(corpus, source, property, code, recordRoot = null) {
+    if (Array.isArray(source?.[property])) {
+      return source[property]
+        .map(item => ({ start: Number(item.start || 0), end: Number(item.end || 0), targetKey: item.targetKey || "" }))
+        .filter(item => item.targetKey && item.end > item.start);
+    }
+    const packed = source?._tm?.[code];
+    if (!packed) return [];
+    const tmPacking = source?._tmPack || recordRoot?._tmPack || corpus?.timeMentionPacking;
+    const targets = tmPacking?.targets || [];
+    const rows = typeof packed === "string" ? packed.split(";").filter(Boolean).map(item => item.split(",").map(Number)) : packed;
+    let previousEnd = 0;
+    return rows.map(row => {
+      const start = previousEnd + Number(row?.[0] || 0);
+      const end = start + Number(row?.[1] || 0);
+      previousEnd = end;
+      return { start, end, targetKey: targets[row?.[2]] || "" };
+    }).filter(item => item.targetKey && item.end > item.start);
   }
 
 
@@ -425,31 +448,63 @@
 
 
     const { uscIds, inaLabels, cfrIds } = options.referenceLookup || referenceLookup(options.referenceCorpus || corpus);
-    function fragmentReferences(record, source, text) {
+    const REF_CODES = { continuation: "c", text: "t", heading: "h", preamble: "p", sourceCredit: "s", x: "x", authority: "a", source: "o" };
+    const TIME_CODES = { continuation: "c", text: "t", heading: "h", preamble: "p", x: "x", caption: "k" };
+    const EMPTY_LIST = [];
+    function resolveSourceHost(record, source) {
       let host = record, field = source.field;
       if (field === "body") { let nodes = record.body; for (const index of source.recordPath || []) { host = nodes?.[index]; nodes = host?.children; } field = source.subfield || "text"; }
       else if (field === "blocks") { host = record.blocks; for (const index of source.blockPath || []) host = host?.[index]; if (source.rowIndex !== undefined) host = host?.rows?.[source.rowIndex]?.[source.cellIndex]; field = source.subfield || "x"; }
       else if (field === "sourceCredit") host = record;
       else if (field === "notes") { host = record.notes?.[source.noteIndex]; field = source.subfield || "text"; }
       else if (field === "houseEditorialFootnotes") { host = record.houseEditorialFootnotes?.[source.noteIndex]; field = "text"; }
+      return { host, field };
+    }
+    function fragmentReferences(record, source, text, resolved) {
+      const { host, field } = resolved || resolveSourceHost(record, source);
+      if (!host) return EMPTY_LIST;
+      const code = REF_CODES[field];
       const property = field === "text" ? "references" : `${field}References`;
-      const codes = { continuation: "c", text: "t", heading: "h", preamble: "p", sourceCredit: "s", x: "x", authority: "a", source: "o" };
-      const refs = packedReferences(corpus, host, property, codes[field], field);
+      if (!host._lr?.[code] && !Array.isArray(host[property])) return EMPTY_LIST;
+      const refs = packedReferences(corpus, host, property, code, field, record);
+      if (!refs.length) return EMPTY_LIST;
+      const maxLen = String(text || "").length, offset = Number(source.start || 0);
       return refs.filter(ref => ref.resolution !== "unresolved").map(ref => {
         const family = ["ina", "usc"].includes(ref.family) ? "usc" : ref.family;
         const targetTitle = ref.targetTitle || (ref.family === "ina" ? 8 : "");
         const sectionId = family === "usc" ? uscIds.get(`${targetTitle}:${String(ref.targetSection).toLowerCase()}`) : cfrIds.get(`${targetTitle}:${String(ref.targetSection).toLowerCase()}`);
-        const start = Number(ref.start || 0) - Number(source.start || 0), end = Number(ref.end || 0) - Number(source.start || 0);
+        const start = Number(ref.start || 0) - offset, end = Number(ref.end || 0) - offset;
         const inaSection = family === "usc" && Number(targetTitle) === 8 ? inaLabels.get(String(ref.targetSection).toLowerCase()) : null;
         const raw = String(text || "").slice(start, end);
         const displayText = inaSection && /^(?:sections?\b|8\s*U\.?\s*S\.?\s*C\.?)/i.test(raw) ? `INA ${inaSection}${canonicalPath(ref.targetPath || [])}` : null;
         return { family, sectionId, path: ref.targetPath || [], start, end, ...(displayText ? { displayText } : {}) };
-      }).filter(ref => ref.sectionId && ref.start >= 0 && ref.end <= String(text || "").length && ref.end > ref.start);
+      }).filter(ref => ref.sectionId && ref.start >= 0 && ref.end <= maxLen && ref.end > ref.start);
+    }
+    const timeCorpus = options.referenceCorpus || corpus;
+    const hasPrecomputedTimes = Boolean(timeCorpus?.timeMentionPacking || timeCorpus?.timeMentionMetadata || timeCorpus?._hasShardTimePacking);
+    function fragmentTimes(record, source, text, resolved) {
+      if (source.field === "sourceCredit") return EMPTY_LIST;
+      const maxLen = String(text || "").length;
+      if (!maxLen) return EMPTY_LIST;
+      const { host, field } = resolved || resolveSourceHost(record, source);
+      if (!host) return EMPTY_LIST;
+      const code = TIME_CODES[field];
+      if (!code) return EMPTY_LIST;
+      const property = field === "text" ? "times" : `${field}Times`;
+      if (!host._tm?.[code] && !Array.isArray(host[property])) return EMPTY_LIST;
+      const raw = packedTimes(timeCorpus, host, property, code, record);
+      if (!raw.length) return EMPTY_LIST;
+      const offset = Number(source.start || 0);
+      return raw
+        .map(item => ({ start: item.start - offset, end: item.end - offset, targetKey: item.targetKey }))
+        .filter(item => item.start >= 0 && item.end <= maxLen && item.end > item.start);
     }
     const addFragment = source => {
       const text = String(source.text || ""), normalized = options.deferNormalization ? null : normalizeText(text);
       if (options.deferNormalization ? !text.trim() : !normalized) return null;
       const sourceOrder = fragments.length;
+      const pathArr = (source.path || []).map(String), occKeys = [...(source.occurrenceKeys || [])];
+      const deepestKey = source.deepestOccurrenceKey || (pathArr.length ? occKeys[pathArr.length - 1] : source.rootOccurrenceKey);
       const fragment = {
         id: `${source.authority}:${sourceOrder}`,
         sourceOrder,
@@ -457,8 +512,9 @@
         ...source,
         text,
         normalized,
-        path: (source.path || []).map(String),
-        occurrenceKeys: [...(source.occurrenceKeys || [])],
+        path: pathArr,
+        occurrenceKeys: occKeys,
+        deepestBucketId: `${source.authority}\u0000${source.recordId}\u0000${deepestKey}`,
         hierarchyIds: [...(source.hierarchyIds || [])],
         hierarchyBranches: (source.hierarchyBranches || [source.hierarchyIds || []]).map(branch => [...branch])
       };
@@ -472,7 +528,7 @@
 
     function buildInaHierarchy() {
       const rootNode = hierarchy.add({ id: "ina:root", authority: "ina", kind: "authority", number: "INA", heading: "Immigration and Nationality Act", parentId: null });
-      const sectionMetadata = new Map((corpus?.inaHierarchy?.sections || []).map(section => [String(section.inaSection).toUpperCase(), section]));
+      const sectionMetadata = options.inaSectionMetadata || new Map((corpus?.inaHierarchy?.sections || []).map(section => [String(section.inaSection).toUpperCase(), section]));
       for (const title of corpus?.inaHierarchy?.titles || []) {
         hierarchy.add({ id: title.id, authority: "ina", kind: "title", number: title.number, heading: title.heading || "", parentId: rootNode.id });
         for (const chapter of title.chapters || []) hierarchy.add({ id: chapter.id, authority: "ina", kind: "chapter", number: chapter.number, heading: chapter.heading || "", parentId: title.id });
@@ -554,7 +610,12 @@
         }
         return keys;
       };
-      const addStatuteFragment = (kind, text, path, occurrenceKeys, source) => addFragment({ ...common, kind, text, path, occurrenceKeys, citation: `${citationBase}${canonicalPath(path)}`, source, references: fragmentReferences(section, source, text) });
+      const addStatuteFragment = (kind, text, path, occurrenceKeys, source) => {
+        if (!text) return null;
+        const resolved = resolveSourceHost(section, source);
+        const times = fragmentTimes(section, source, text, resolved);
+        return addFragment({ ...common, kind, text, path, occurrenceKeys, citation: `${citationBase}${canonicalPath(path)}`, source, references: fragmentReferences(section, source, text, resolved), ...(times.length ? { times } : {}) });
+      };
       addStatuteFragment("statute-heading", section.heading, [], [], { field: "heading" });
       let nodeOrdinal = 0;
       const walkNodes = (nodes, parentPath = [], parentOccurrenceKeys = [], parentRecordPath = [], onlyIndex = null) => {
@@ -589,7 +650,12 @@
         if (part.kind === "child") walkNodes(section.body, [], [], [], part.index);
         else addStatuteFragment("statute-preamble", section[part.field].slice(part.start, part.end), [], [], { field: part.field, start: part.start, end: part.end });
       }
-      const supplement = (kind, text, source, heading) => addFragment({ ...common, contentKind: "annotations", kind, text, path: source.path || [], occurrenceKeys: (source.path || []).map((_, depth) => `${rootOccurrenceKey}:annotation:${source.path.slice(0, depth + 1).join("/")}`), deepestOccurrenceKey: `${rootOccurrenceKey}:${source.field}:${source.noteIndex ?? 0}`, citation: citationBase, annotationHeading: heading, source, references: fragmentReferences(section, source, text) });
+      const supplement = (kind, text, source, heading) => {
+        if (!text) return null;
+        const resolved = resolveSourceHost(section, source);
+        const times = kind === "source-credit" ? EMPTY_LIST : fragmentTimes(section, source, text, resolved);
+        return addFragment({ ...common, contentKind: "annotations", kind, text, path: source.path || [], occurrenceKeys: (source.path || []).map((_, depth) => `${rootOccurrenceKey}:annotation:${source.path.slice(0, depth + 1).join("/")}`), deepestOccurrenceKey: `${rootOccurrenceKey}:${source.field}:${source.noteIndex ?? 0}`, citation: citationBase, annotationHeading: heading, source, references: fragmentReferences(section, source, text, resolved), ...(times.length ? { times } : {}) });
+      };
       supplement("source-credit", section.sourceCredit, { field: "sourceCredit" }, "Source credit");
       (section.notes || []).forEach((note, noteIndex) => {
         if (note.role === "crossHeading") return;
@@ -653,7 +719,12 @@
       const citationBase = `${record.title} CFR ${sectionLabel}`;
       const common = { authority: "cfr", recordKind, recordId: record.id, title: Number(record.title), partId: record.partId || "", section: sectionLabel, citationBase, rootOccurrenceKey, hierarchyIds, heading: record.heading || "" };
       const state = { path: [], occurrenceKeys: [], localHeading: "" };
-      const addCfrFragment = (kind, text, path, occurrenceKeys, source, noteType = null, citationOverride = "", localHeading = state.localHeading, deepestOccurrenceKey = "") => addFragment({ ...common, heading: localHeading || common.heading, localHeading: localHeading || "", kind, text, path, occurrenceKeys, citation: citationOverride || `${citationBase}${canonicalPath(path)}`, ...(citationOverride ? { rangeCitation: citationOverride } : {}), source, references: fragmentReferences(record, source, text), contentKind: ["editorial", "effective-date", "source-credit"].includes(noteType) ? "annotations" : "law", ...(noteType ? { noteType } : {}), ...(deepestOccurrenceKey ? { deepestOccurrenceKey } : {}) });
+      const addCfrFragment = (kind, text, path, occurrenceKeys, source, noteType = null, citationOverride = "", localHeading = state.localHeading, deepestOccurrenceKey = "") => {
+        if (!text) return null;
+        const resolved = resolveSourceHost(record, source);
+        const times = noteType === "source-credit" ? EMPTY_LIST : fragmentTimes(record, source, text, resolved);
+        return addFragment({ ...common, heading: localHeading || common.heading, localHeading: localHeading || "", kind, text, path, occurrenceKeys, citation: citationOverride || `${citationBase}${canonicalPath(path)}`, ...(citationOverride ? { rangeCitation: citationOverride } : {}), source, references: fragmentReferences(record, source, text, resolved), ...(times.length ? { times } : {}), contentKind: ["editorial", "source-credit"].includes(noteType) ? "annotations" : "law", ...(noteType ? { noteType } : {}), ...(deepestOccurrenceKey ? { deepestOccurrenceKey } : {}) });
+      };
       addCfrFragment(recordKind === "appendix" ? "cfr-appendix-heading" : "cfr-heading", record.heading, [], [], { field: "heading" }, null, "", "");
 
       const ensurePath = (path, createExact = false) => {
@@ -741,6 +812,7 @@
     return {
       schemaVersion: SCHEMA_VERSION,
       corpusVersion: corpus?.corpusVersion || corpus?.cfr?.captureTime || "",
+      hasPrecomputedTimes,
       fragments,
       hierarchyNodes: [...hierarchy.nodes.values()],
       hierarchyById: hierarchy.nodes,
@@ -828,6 +900,7 @@
     return {
       schemaVersion: SCHEMA_VERSION,
       corpusVersion: record.corpusVersion,
+      hasPrecomputedTimes: true,
       fragments,
       hierarchyNodes,
       hierarchyById,
@@ -840,11 +913,33 @@
     };
   }
 
-  function chunkCfrRecords(records, maximumBlocks = 160, maximumRecords = 12) {
+  function countStatuteNodes(nodes, limit = 60) {
+    let count = 0;
+    const stack = [...(nodes || [])];
+    while (stack.length && count <= limit) {
+      const node = stack.pop();
+      count += 1;
+      if (node?.children?.length) stack.push(...node.children);
+    }
+    return count;
+  }
+
+  function countCfrBlocks(blocks, limit = 120) {
+    let count = 0;
+    const stack = [...(blocks || [])];
+    while (stack.length && count <= limit) {
+      const block = stack.pop();
+      count += 1 + (block?.u?.length || 0) + (block?.rows?.length || 0);
+      if (block?.blocks?.length) stack.push(...block.blocks);
+    }
+    return count;
+  }
+
+  function chunkCfrRecords(records, maximumBlocks = 80, maximumRecords = 8) {
     const chunks = [];
     let current = [], blocks = 0;
     for (const record of records || []) {
-      const recordBlocks = Math.max(1, record?.blocks?.length || 0);
+      const recordBlocks = Math.max(1, countCfrBlocks(record?.blocks, maximumBlocks + 1));
       if (current.length && (current.length >= maximumRecords || blocks + recordBlocks > maximumBlocks)) {
         chunks.push(current);
         current = [];
@@ -880,6 +975,7 @@
     const units = [];
     const mappedIds = new Set();
     if (requested.has("ina")) {
+      const inaSectionMetadata = new Map((corpus?.inaHierarchy?.sections || []).map(section => [String(section.inaSection).toUpperCase(), section]));
       const sections = new Map((corpus?.title8?.sections || []).map(section => [normalizedIdentifier(section.section), section]));
       const groups = new Map();
       for (const row of corpus?.inaCrosswalk || []) {
@@ -893,27 +989,32 @@
         mappedIds.add(group.section.id);
         units.push({
         count: 1,
-        build: () => buildProjection({ ...corpus, title8: { ...(corpus.title8 || {}), sections: [group.section] }, inaCrosswalk: group.rows, cfr: { ...(corpus.cfr || {}), sections: [], appendices: [] } }, { ...options, referenceCorpus: corpus, authorities: ["ina"], deferNormalization: true })
+        large: countStatuteNodes(group.section.body, 45) + (group.section.notes?.length || 0) > 40,
+        build: () => buildProjection({ ...corpus, title8: { ...(corpus.title8 || {}), sections: [group.section] }, inaCrosswalk: group.rows, cfr: { ...(corpus.cfr || {}), sections: [], appendices: [] } }, { ...options, inaSectionMetadata, referenceCorpus: corpus, authorities: ["ina"], deferNormalization: true })
         });
       }
     }
     if (requested.has("usc")) {
       for (const section of corpus?.title8?.sections || []) if (!mappedIds.has(section.id)) units.push({
         count: 1,
+        large: countStatuteNodes(section.body, 45) + (section.notes?.length || 0) > 40,
         build: () => buildProjection({ ...corpus, title8: { ...(corpus.title8 || {}), sections: [section] }, inaCrosswalk: [], referencedUsc: { ...(corpus.referencedUsc || {}), titles: [] }, cfr: { ...(corpus.cfr || {}), sections: [], appendices: [] } }, { ...options, referenceCorpus: corpus, authorities: ["usc"], deferNormalization: true })
       });
       for (const title of corpus?.referencedUsc?.titles || []) for (const section of title.sections || []) units.push({
         count: 1,
+        large: countStatuteNodes(section.body, 45) + (section.notes?.length || 0) > 40,
         build: () => buildProjection({ ...corpus, title8: { ...(corpus.title8 || {}), sections: [] }, inaCrosswalk: [], referencedUsc: { ...(corpus.referencedUsc || {}), titles: [{ ...title, sections: [section] }] }, cfr: { ...(corpus.cfr || {}), sections: [], appendices: [] } }, { ...options, referenceCorpus: corpus, authorities: ["usc"], deferNormalization: true })
       });
     }
     if (requested.has("cfr")) {
       for (const sections of chunkCfrRecords(corpus?.cfr?.sections || [])) units.push({
         count: sections.length,
+        large: sections.some(sec => countCfrBlocks(sec?.blocks, 85) > 80),
         build: () => buildProjection({ ...corpus, title8: { ...(corpus.title8 || {}), sections: [] }, inaCrosswalk: [], cfr: { ...(corpus.cfr || {}), sections, appendices: [] } }, { ...options, referenceCorpus: corpus, authorities: ["cfr"], deferNormalization: true })
       });
       for (const appendices of chunkCfrRecords(corpus?.cfr?.appendices || [])) units.push({
         count: appendices.length,
+        large: appendices.some(app => countCfrBlocks(app?.blocks, 85) > 80),
         build: () => buildProjection({ ...corpus, title8: { ...(corpus.title8 || {}), sections: [] }, inaCrosswalk: [], cfr: { ...(corpus.cfr || {}), sections: [], appendices } }, { ...options, referenceCorpus: corpus, authorities: ["cfr"], deferNormalization: true })
       });
     }
@@ -946,7 +1047,7 @@
     throwIfCancelled(options);
     for (const unit of units) {
       let pause;
-      if (completed > 0 && now() - sliceStarted >= sliceMs / 2 && (pause = yieldIfNeeded(true))) await pause;
+      if (completed > 0 && now() - sliceStarted >= (unit.large ? 0.5 : sliceMs / 2) && (pause = yieldIfNeeded(true))) await pause;
       const workStarted = now();
       const part = unit.build();
       target.stats.workMs += now() - workStarted;
@@ -964,11 +1065,23 @@
           part.stats.byAuthority[fragment.authority] -= 1;
           part.stats.byKind[fragment.kind] -= 1;
         }
-        if ((pause = yieldIfNeeded(false))) await pause;
+        if ((index & 31) === 31 && (pause = yieldIfNeeded(false))) await pause;
       }
       part.fragments = retained;
       part.stats.fragmentCount = retained.length;
-      mergeProjectionPart(target, part);
+      if (retained.length > 150 && now() - sliceStarted >= sliceMs / 2 && (pause = yieldIfNeeded(true))) await pause;
+      for (const node of part.hierarchyNodes || []) {
+        const { order, children, ...identity } = node;
+        target.hierarchy.add(identity);
+      }
+      for (let index = 0; index < retained.length; index += 1) {
+        const source = retained[index], sourceOrder = target.fragments.length;
+        target.fragments.push({ ...source, id: `${source.authority}:${sourceOrder}`, sourceOrder });
+        if ((index & 127) === 127 && (pause = yieldIfNeeded(false))) await pause;
+      }
+      for (const field of ["rawCharacters", "normalizedCharacters", "inaRecords", "uscRecords", "cfrSections", "cfrAppendices", "repeatedCfrPaths"]) target.stats[field] += Number(part.stats?.[field]) || 0;
+      for (const authority of ["ina", "usc", "cfr"]) target.stats.byAuthority[authority] += Number(part.stats?.byAuthority?.[authority]) || 0;
+      for (const [kind, count] of Object.entries(part.stats?.byKind || {})) target.stats.byKind[kind] = (target.stats.byKind[kind] || 0) + count;
       completed += unit.count;
       throwIfCancelled(options);
       if ((pause = yieldIfNeeded(false))) await pause;
@@ -979,6 +1092,7 @@
     return {
       schemaVersion: SCHEMA_VERSION,
       corpusVersion: corpus?.corpusVersion || corpus?.cfr?.captureTime || "",
+      hasPrecomputedTimes: Boolean(corpus?.timeMentionPacking || corpus?.timeMentionMetadata || corpus?._hasShardTimePacking),
       fragments: target.fragments,
       hierarchyNodes: [...target.hierarchy.nodes.values()],
       hierarchyById: target.hierarchy.nodes,
@@ -1179,6 +1293,10 @@
     const descriptorPaths = scope.pathsBySection;
     const hasInaScope = directSystem === "ina" || directSystem === "usc" || Object.keys(ina).length > 0 || Object.keys(usc).length > 0;
     const hasCfrScope = directSystem === "cfr" || Object.keys(cfr).length > 0;
+    const targetKind = options.contentKind || "law";
+    if (!hasInaScope && !hasCfrScope && !descriptorIds && !descriptorAuthority && !descriptorPaths && !custom) {
+      return fragment => (fragment.contentKind || "law") === targetKind && options.authorities.has(fragment.authority);
+    }
     const pathMatches = (fragment, prefixes) => !prefixes.length || prefixes.some(prefix => prefix.every((token, index) => normalizedIdentifier(fragment.path[index]) === token));
     return fragment => {
       if ((fragment.contentKind || "law") !== (options.contentKind || "law")) return false;
@@ -1216,22 +1334,34 @@
   }
 
   function bucketFor(fragment, options) {
-    const depth = options.commonDepths[fragment.authority], pathDepth = depth === Infinity ? fragment.path.length : Math.min(depth, fragment.path.length);
+    const depth = options.commonDepths[fragment.authority], fullDepth = depth >= fragment.path.length, pathDepth = fullDepth ? fragment.path.length : depth;
     const occurrenceKey = depth === Infinity && fragment.deepestOccurrenceKey
       ? fragment.deepestOccurrenceKey
       : pathDepth ? fragment.occurrenceKeys[pathDepth - 1] : fragment.rootOccurrenceKey;
-    const path = fragment.path.slice(0, pathDepth), id = `${fragment.authority}\u0000${fragment.recordId}\u0000${occurrenceKey}`;
+    const path = fullDepth ? fragment.path : fragment.path.slice(0, pathDepth), id = `${fragment.authority}\u0000${fragment.recordId}\u0000${occurrenceKey}`;
     const selectedMapping = selectedStatuteMapping(fragment, options);
     const hierarchyBranches = selectedMapping && fragment.hierarchyBranches[selectedMapping.index] ? [fragment.hierarchyBranches[selectedMapping.index]] : fragment.hierarchyBranches;
     const hierarchyIds = hierarchyBranches[0] || fragment.hierarchyIds;
-    const citation = citationForFragment(fragment, path, options, selectedMapping);
-    const sectionCitation = citationForFragment(fragment, [], options, selectedMapping);
+    const citation = !selectedMapping && fullDepth ? (fragment.rangeCitation || fragment.citation) : citationForFragment(fragment, path, options, selectedMapping);
+    const sectionCitation = !selectedMapping ? fragment.citationBase : citationForFragment(fragment, [], options, selectedMapping);
     return { id, authority: fragment.authority, recordKind: fragment.recordKind, recordId: fragment.recordId, occurrenceKey, path, citation, sectionCitation, heading: fragment.heading || "", hierarchyIds, hierarchyBranches, firstSourceOrder: fragment.sourceOrder };
   }
 
+  function bucketIdFor(fragment, options) {
+    const depth = options.commonDepths[fragment.authority];
+    if (depth === Infinity && fragment.deepestBucketId) return fragment.deepestBucketId;
+    const pathDepth = depth === Infinity ? fragment.path.length : Math.min(depth, fragment.path.length);
+    const occurrenceKey = depth === Infinity && fragment.deepestOccurrenceKey
+      ? fragment.deepestOccurrenceKey
+      : pathDepth ? fragment.occurrenceKeys[pathDepth - 1] : fragment.rootOccurrenceKey;
+    return `${fragment.authority}\u0000${fragment.recordId}\u0000${occurrenceKey}`;
+  }
+
   function selectedStatuteMapping(fragment, options) {
-    const mappings = fragment.statuteMappings || [];
-    const scope = options.scope || {}, ina = scope.ina || {}, system = String(scope.system || scope.citationSystem || scope.authority || "").toLowerCase();
+    if (!options.scope) return null;
+    const mappings = fragment.statuteMappings;
+    if (!mappings || !mappings.length) return null;
+    const scope = options.scope, ina = scope.ina || {}, system = String(scope.system || scope.citationSystem || scope.authority || "").toLowerCase();
     const requestedIna = valueSet(ina.inaSections ?? ina.sections ?? (system === "ina" ? scope.sections ?? scope.authoritySection : undefined));
     const requestedUsc = valueSet(ina.uscSections ?? (system === "usc" ? scope.sections ?? scope.authoritySection : undefined));
     if (requestedUsc) {
@@ -1280,34 +1410,75 @@
     };
   }
 
+  const SINGLE_ATOM_COUNTS = Object.freeze([Object.freeze([0, 1])]);
+
+  function countMatchesOnly(haystack, needle) {
+    let count = 0, cursor = 0;
+    const limit = haystack.length - needle.length;
+    while (cursor <= limit) {
+      const index = haystack.indexOf(needle, cursor);
+      if (index < 0) break;
+      count += 1;
+      cursor = index + 1;
+    }
+    return count;
+  }
+
   function scanFragment(state, fragmentIndex) {
     const fragment = state.projection.fragments[fragmentIndex];
     if (!state.filter(fragment)) return;
     state.stats.fragmentsScanned += 1;
-    const matches = [];
-    for (const atom of state.compiled.atoms) {
-      const result = countMatches(fragment.normalized, atom.normalized);
-      if (result.count) matches.push({ atomIndex: atom.index, count: result.count, first: result.first });
+    const atoms = state.compiled.atoms;
+    if (atoms.length === 1 && state.compiled.clauses.length === 1 && typeof state.options.bucketFilter !== "function") {
+      const count = countMatchesOnly(fragment.normalized, atoms[0].normalized);
+      if (!count) return;
+      state.stats.fragmentsMatched += 1;
+      const bucketId = bucketIdFor(fragment, state.options);
+      let bucket = state.buckets.get(bucketId);
+      if (!bucket) {
+        const descriptor = bucketFor(fragment, state.options);
+        bucket = { ...descriptor, clauseMatches: null, rows: [], firstEvidence: null, totalOccurrences: 0 };
+        state.buckets.set(descriptor.id, bucket);
+      }
+      bucket.totalOccurrences += count;
+      bucket.rows.push({ fragmentIndex, atomCounts: SINGLE_ATOM_COUNTS, count });
+      return;
     }
-    if (!matches.length) return;
+    let matches = null;
+    for (let i = 0; i < atoms.length; i += 1) {
+      const atom = atoms[i];
+      const result = countMatches(fragment.normalized, atom.normalized);
+      if (result.count) {
+        if (!matches) matches = [];
+        matches.push({ atomIndex: atom.index, count: result.count, first: result.first });
+      }
+    }
+    if (!matches) return;
     state.stats.fragmentsMatched += 1;
-    const descriptor = bucketFor(fragment, state.options);
-    let bucket = state.buckets.get(descriptor.id);
+    const bucketId = bucketIdFor(fragment, state.options);
+    let bucket = state.buckets.get(bucketId);
     if (!bucket) {
-      bucket = { ...descriptor, clauseMatches: new Uint8Array(state.compiled.clauses.length), rows: [], firstEvidence: Array(state.compiled.clauses.length).fill(null), totalOccurrences: 0 };
+      const descriptor = bucketFor(fragment, state.options);
+      const clauseLen = state.compiled.clauses.length;
+      bucket = { ...descriptor, clauseMatches: new Uint8Array(clauseLen), rows: [], firstEvidence: Array(clauseLen).fill(null), totalOccurrences: 0 };
       state.buckets.set(descriptor.id, bucket);
     }
     const atomCounts = [];
-    for (const match of matches) {
-      const atom = state.compiled.atoms[match.atomIndex];
+    let rowCount = 0;
+    for (let i = 0; i < matches.length; i += 1) {
+      const match = matches[i];
+      const atom = atoms[match.atomIndex];
       atomCounts.push([match.atomIndex, match.count]);
+      rowCount += match.count;
       bucket.totalOccurrences += match.count;
-      for (const clauseIndex of atom.clauseIndexes) {
+      const clauseIndexes = atom.clauseIndexes;
+      for (let j = 0; j < clauseIndexes.length; j += 1) {
+        const clauseIndex = clauseIndexes[j];
         bucket.clauseMatches[clauseIndex] = 1;
         if (!bucket.firstEvidence[clauseIndex]) bucket.firstEvidence[clauseIndex] = { fragmentIndex, atomIndex: match.atomIndex, normalizedStart: match.first };
       }
     }
-    bucket.rows.push({ fragmentIndex, atomCounts, count: atomCounts.reduce((sum, item) => sum + item[1], 0) });
+    bucket.rows.push({ fragmentIndex, atomCounts, count: rowCount });
   }
 
   function abortedError() {
@@ -1321,14 +1492,25 @@
   }
 
   function finalizeSearch(state, started) {
-    const finalizeStarted = now(), buckets = [...state.buckets.values()]
-      .filter(bucket => state.compiled.clauses.length > 0 && bucket.clauseMatches.every(Boolean))
-      .filter(bucket => typeof state.options.bucketFilter !== "function" || state.options.bucketFilter(bucket, { projection: state.projection, compiled: state.compiled, options: state.options }) !== false)
-      .sort((left, right) => left.firstSourceOrder - right.firstSourceOrder);
+    const finalizeStarted = now();
+    const singleClauseNoFilter = state.compiled.clauses.length === 1 && typeof state.options.bucketFilter !== "function";
+    let buckets;
+    if (singleClauseNoFilter) {
+      buckets = [...state.buckets.values()];
+    } else {
+      buckets = [...state.buckets.values()]
+        .filter(bucket => state.compiled.clauses.length > 0 && bucket.clauseMatches.every(Boolean))
+        .filter(bucket => typeof state.options.bucketFilter !== "function" || state.options.bucketFilter(bucket, { projection: state.projection, compiled: state.compiled, options: state.options }) !== false);
+    }
+    let needsBucketSort = false;
+    for (let i = 1; i < buckets.length; i += 1) {
+      if (buckets[i].firstSourceOrder < buckets[i - 1].firstSourceOrder) { needsBucketSort = true; break; }
+    }
+    if (needsBucketSort) buckets.sort((left, right) => left.firstSourceOrder - right.firstSourceOrder);
     const hierarchyAggregates = new Map();
     for (const bucket of buckets) {
       state.stats.totalOccurrences += bucket.totalOccurrences;
-      const hierarchyIds = new Set(bucket.hierarchyBranches.flat());
+      const hierarchyIds = bucket.hierarchyBranches.length === 1 ? bucket.hierarchyBranches[0] : new Set(bucket.hierarchyBranches.flat());
       for (const id of hierarchyIds) {
         let aggregate = hierarchyAggregates.get(id);
         if (!aggregate) {
@@ -1343,6 +1525,23 @@
     const sectionsById = new Map();
     for (const bucket of buckets) {
       const branches = bucket.hierarchyBranches?.length ? bucket.hierarchyBranches : [bucket.hierarchyIds || []];
+      if (branches.length === 1) {
+        const branch = branches[0], hierarchyId = branch?.at?.(-1) || bucket.hierarchyIds?.at?.(-1) || "";
+        const id = `${bucket.authority}\u0000${bucket.recordId}\u0000${hierarchyId}`;
+        let section = sectionsById.get(id);
+        if (!section) {
+          const node = state.projection.hierarchyById.get(hierarchyId) || null;
+          const citation = bucket.authority === "ina" && node?.kind === "section" && node.number ? `INA ${node.number}` : bucket.sectionCitation;
+          section = { id, authority: bucket.authority, recordKind: bucket.recordKind, recordId: bucket.recordId, hierarchyId, hierarchyIds: [...(branch || bucket.hierarchyIds || [])], citation, heading: node?.heading || bucket.heading || "", firstSourceOrder: bucket.firstSourceOrder, totalOccurrences: 0, bucketCount: 0, bucketIds: [] };
+          sectionsById.set(id, section);
+        }
+        section.totalOccurrences += bucket.totalOccurrences;
+        section.bucketCount += 1;
+        section.bucketIds.push(bucket.id);
+        if (bucket.firstSourceOrder < section.firstSourceOrder) section.firstSourceOrder = bucket.firstSourceOrder;
+        bucket.sectionIds = [id];
+        continue;
+      }
       const sectionIds = new Set();
       for (const branch of branches) {
         const hierarchyId = branch?.at?.(-1) || bucket.hierarchyIds?.at?.(-1) || "";
@@ -1385,8 +1584,16 @@
       hierarchy: [...hierarchyAggregates.values()].sort((left, right) => left.order - right.order),
       stats: state.stats
     };
-    const bucketInternals = new Map(buckets.map(bucket => [bucket.id, bucket]));
-    const sectionInternals = new Map(sections.map(section => [section.id, section.bucketIds.map(id => bucketInternals.get(id)).filter(Boolean)]));
+    const bucketInternals = singleClauseNoFilter ? state.buckets : new Map(buckets.map(bucket => [bucket.id, bucket]));
+    const sectionInternals = new Map();
+    for (let i = 0; i < sections.length; i += 1) {
+      const sec = sections[i], list = [];
+      for (let j = 0; j < sec.bucketIds.length; j += 1) {
+        const b = bucketInternals.get(sec.bucketIds[j]);
+        if (b) list.push(b);
+      }
+      sectionInternals.set(sec.id, list);
+    }
     result.materializeOccurrences = materializationFunction(result, state.projection, state.compiled, bucketInternals, sectionInternals, state.options);
     return result;
   }
@@ -1641,6 +1848,7 @@
     statuteTextPartIndex,
     constrainStatuteRunInPath,
     packedReferences,
+    packedTimes,
     bucketFor,
     searchOptions,
     makeFragmentFilter,

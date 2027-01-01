@@ -129,6 +129,13 @@ async function main() {
   assert.equal(mappings,0,'Counting ordinary matches rebuilt source mappings.');
   assert.equal(highlightReads,0,'Ordinary search membership consulted highlights.');
   assert.equal(noteReads,0,'A legal search without has:notes scanned note coverage.');
+  const contained = sandbox.INA_SEARCH_QUERY.search(projection,command.parseCommand('(alpha alp)'),{plan,personal});
+  assert.equal(contained.totalOccurrences,5000,'High-frequency contained terms retain one visible hit per occurrence.');
+  assert.equal(mappings,0,'Filtering normalized match spans must not allocate source mappings.');
+  assert.equal(highlightReads,0,'Containment filtering must preserve lazy highlight decoration.');
+  const mixedContained = sandbox.INA_SEARCH_QUERY.search(projection,command.parseCommand('(alpha "alpha — beta")'),{plan,personal});
+  assert.equal(mixedContained.totalOccurrences,5000,'Mixed phrase and substring searches retain only the containing hits.');
+  assert.equal(mappings,0,'Mixed containment filtering must avoid per-character source maps when match boundaries are letters or numbers.');
   for (const start of [0,2495,4999]) {
     const page = result.materializeOccurrences({start,limit:10});
     assert.equal(page.total,5000);

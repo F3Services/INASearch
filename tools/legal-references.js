@@ -39,6 +39,7 @@ const HOUSE_REPEAL_HISTORY_ROUTES = Object.freeze(Object.fromEntries(
 // GovInfo's slip-law collection begins with the 104th Congress. Older
 // identities retain a labeled official search unless an archive is verified.
 function normalizeOfficialDestination(reference) {
+  if (reference?.resolution === "unresolved") return reference;
   if (!reference.historicalOfficialUrl && (!reference.targetEdition || reference.targetEdition === "prelim") &&
       /^https:\/\/uscode\.house\.gov\/view\.xhtml\?/.test(reference.officialUrl || "")) {
     try {
@@ -395,7 +396,7 @@ function localUscTarget(context, title, section, path) {
   if (!sectionRecord) return false;
   if (!path.length) return true;
   if (context.uscCanonicalPaths?.has(unitPathKey(title, section, path).toLowerCase())) return true;
-  return String(title) === "8" && (context.uscPaths?.has(`${section}:${path.join("/")}`) || false);
+  return (String(title) === "8" && context.uscPaths?.has(`${section}:${path.join("/")}`)) || context.uscPaths?.has(`${title}:${section}:${path.join("/")}`) || false;
 }
 
 function canonicalLocalUscPath(context, title, section, path = []) {
@@ -871,6 +872,7 @@ function inaActReferenceCandidates(text, context) {
       // resolvers rather than guessing an INA destination.
       if (/^\s*,?\s*of\b/i.test(suffixText) && !acceptedSuffixMatch) continue;
       if (/^\s+of\s+(?:the|this|such|that)\s+Act\b/i.test(suffixText) && !cfrContextUsesInaAct(context)) continue;
+      if (context.unreviewedExtendedTitle && !cfrContextUsesInaAct(context) && !acceptedSuffixMatch) continue;
       const acceptedActSuffix = /^(?:(?:the|this|such|that)\s+Act|INA|Immigration\s+and\s+Nationality\s+Act)\b/i.test(writtenActSuffix);
       const normalizedSuffix = suffixText.trimStart().toLowerCase();
       const catalogNamedActSuffix = [...(context.namedActs?.keys?.() || [])].some(name => {
@@ -1037,8 +1039,9 @@ function scopedCfrActReferenceCandidates(text, context) {
   return [...unique.values()];
 }
 
-function writtenUscSection(token) {
+function writtenUscSection(token, context = null, title = "") {
   const value = String(token || "").replace(/[–—]/g, "-");
+  if (title && (context?.uscSections?.has(`${title}:${value}`) || context?.knownUscSections?.has(`${title}:${value}`))) return value;
   if (/^\d+[A-Za-z]+-\d+$/.test(value)) return value;
   const match = value.match(/^(\d+[A-Za-z]*)-(\d+[A-Za-z]*)$/);
   if (!match) return value;
@@ -1047,8 +1050,9 @@ function writtenUscSection(token) {
   return rightDigits < leftDigits ? value : match[1];
 }
 
-function writtenCfrSection(token) {
+function writtenCfrSection(token, context = null, title = "") {
   const value = String(token || "");
+  if (title && (context?.cfrSections?.has(`${title}:${value}`) || context?.knownCfrSections?.has(`${title}:${value}`))) return value;
   const hyphen = value.lastIndexOf("-");
   if (hyphen < 0) return value;
   // A decimal CFR number followed by another section number is a range.
@@ -1166,7 +1170,7 @@ function explicitReferenceCandidates(text, context) {
 
   addMatches(/\b(\d+)\s+U\.?\s*S\.?\s*C\.?\s*(?:§{1,2}\s*)?(\d+[A-Za-z]*(?:[–—-]\d+[A-Za-z]*)?)((?:\s*\([A-Za-z0-9-]+\))*)/gi, "explicit-usc", match => {
     if (!completeCitationAddressBoundary(input, match.index + match[0].length)) return null;
-    const title = match[1], section = writtenUscSection(match[2]), complete = section === match[2].replace(/[–—]/g, "-"), targetPath = complete ? pathTokens(match[3]) : [];
+    const title = match[1], section = writtenUscSection(match[2], context, title), complete = section === match[2].replace(/[–—]/g, "-"), targetPath = complete ? pathTokens(match[3]) : [];
     const actAcronym = targetPath.length === 1 && /^[A-Z]{3,}$/.test(targetPath[0]) && !/^[IVXLCDM]+$/.test(targetPath[0]);
     if (actAcronym) targetPath.pop();
     // A trailing parenthetical year in a U.S. Code citation identifies the
@@ -1182,7 +1186,7 @@ function explicitReferenceCandidates(text, context) {
     return { text: sourceText, family: "usc", targetKind: "usc", targetTitle: title, targetSection: section, targetPath, resolution: local ? "local" : "official-source-only", officialUrl: houseSectionUrl(title, section) };
   });
   addMatches(/\b(\d+)\s+C\.?\s*F\.?\s*R\.?\s*(?:(?:§{1,2}|sections?)\s*)?(\d+[A-Za-z]*(?:\.\d+[A-Za-z]*)?(?:\s*\([A-Za-z0-9-]+\))*-\d+(?:\.\d+)?[A-Za-z]*|\d+[A-Za-z]*(?:\.\d+[A-Za-z]*)?)((?:\s*\([A-Za-z0-9-]+\))*)/gi, "explicit-cfr", match => {
-    const title = match[1], section = writtenCfrSection(match[2]), targetPath = section === match[2] ? pathTokens(match[3]) : [];
+    const title = match[1], section = writtenCfrSection(match[2], context, title), targetPath = section === match[2] ? pathTokens(match[3]) : [];
     const local = localCfrTarget(context, title, section, targetPath);
     const sectionStart = match[0].indexOf(match[2]);
     const sourceText = section === match[2] ? match[0] : match[0].slice(0, sectionStart + section.length);
@@ -1193,7 +1197,8 @@ function explicitReferenceCandidates(text, context) {
     // rule. This branch supplies the current CFR title for the overwhelmingly
     // common local form “§ 214.2(h)(1)” and its coordinated continuations.
     if (/\bC\.?\s*F\.?\s*R\.?\s*$/i.test(input.slice(Math.max(0, match.index - 18), match.index))) return null;
-    const section = writtenCfrSection(match[1]), title = cfrTitleForSection(match, section);
+    const rawTitle = cfrTitleForSection(match, match[1]);
+    const section = writtenCfrSection(match[1], context, rawTitle), title = section === match[1] ? rawTitle : cfrTitleForSection(match, section);
     if (!section.includes(".")) return null;
     const targetPath = section === match[1] ? pathTokens(match[2]) : [];
     const local = localCfrTarget(context, title, section, targetPath);
@@ -1203,7 +1208,8 @@ function explicitReferenceCandidates(text, context) {
   });
   if (context.kind === "cfr") addMatches(/\b(?:sections?|paragraphs?)\s+(\d+[A-Za-z]*\.\d+[A-Za-z]*(?:\s*\([A-Za-z0-9-]+\))*-\d+(?:\.\d+)?[A-Za-z]*|\d+[A-Za-z]*\.\d+[A-Za-z]*)((?:\s*\([A-Za-z0-9-]+\))*)/gi, "explicit-cfr", match => {
     if (/\bC\.?\s*F\.?\s*R\.?\s*$/i.test(input.slice(Math.max(0, match.index - 18), match.index))) return null;
-    const section = writtenCfrSection(match[1]), title = cfrTitleForSection(match, section);
+    const rawTitle = cfrTitleForSection(match, match[1]);
+    const section = writtenCfrSection(match[1], context, rawTitle), title = section === match[1] ? rawTitle : cfrTitleForSection(match, section);
     const targetPath = section === match[1] ? pathTokens(match[2]) : [];
     const local = localCfrTarget(context, title, section, targetPath);
     const sectionStart = match[0].indexOf(match[1]);
@@ -1319,7 +1325,8 @@ function bareSectionReferenceCandidates(text, context) {
       target = referenceFieldsForTarget(context, quotedTarget);
       ruleId = "context-bare-historical-act-section";
     }
-    if (!target && !context.historicalUscSource && context.uscSections?.has(`${context.title || 8}:${section}`)) {
+    const allowBareSameTitleUsc = !(context.unreviewedExtendedTitle && context.positiveLaw === false);
+    if (!target && allowBareSameTitleUsc && !context.historicalUscSource && context.uscSections?.has(`${context.title || 8}:${section}`)) {
       const targetPath = canonicalLocalUscPath(context, String(context.title || 8), section, writtenPath);
       target = {
         family: "usc", targetKind: "usc", targetTitle: String(context.title || 8), targetSection: section, targetPath,
@@ -1362,7 +1369,7 @@ function bareSectionReferenceCandidates(text, context) {
     });
   }
   for (const [index, match] of [...input.matchAll(/\b(\d{3,5}[A-Za-z-]*)((?:\s*\([A-Za-z0-9-]+\))+)/g)].entries()) {
-    if (context.quotedScope) continue;
+    if (context.quotedScope || (context.unreviewedExtendedTitle && context.positiveLaw === false)) continue;
     if (/\b(?:section|sections|INA|U\.?\s*S\.?\s*C\.?|C\.?\s*F\.?\s*R\.?)\s*$/i.test(input.slice(Math.max(0, match.index - 24), match.index))) continue;
     if (!/(?:\b(?:and|or)|,)\s*$/i.test(input.slice(Math.max(0, match.index - 18), match.index))) continue;
     const section = String(match[1]).replace(/[–—]/g, "-");
@@ -1701,7 +1708,7 @@ function explicitCitationContinuationCandidates(text, context, baseReferences = 
       } else if (absolute) {
         const writtenSection = absolute[1];
         if (base.family === "ina") currentInaSection = writtenUscSection(writtenSection);
-        else currentSection = base.family === "cfr" ? writtenCfrSection(writtenSection) : writtenUscSection(writtenSection);
+        else currentSection = base.family === "cfr" ? writtenCfrSection(writtenSection, context, String(base.targetTitle || "")) : writtenUscSection(writtenSection, context, String(base.targetTitle || ""));
         const inheritedCfrPart = base.family === "cfr" && String(base.targetSection).includes(".") && !currentSection.includes(".");
         if (inheritedCfrPart) currentSection = `${String(base.targetSection).split(".")[0]}.${currentSection}`;
         const normalizedSection = base.family === "ina" ? currentInaSection : currentSection;
@@ -3957,10 +3964,12 @@ function applySourceExceptions(references, context, text) {
     const local = !target.edition && (target.chapter
       ? target.title === "8" && context.uscHierarchyTargets?.has(`${target.chapter}:`)
       : embeddedTargetExists(context, target));
+    const resolution = exception.resolution || (local ? "local" : "official-source-only");
+    const officialUrl = resolution === "unresolved" && !exception.historicalOfficialUrl ? "" : exception.officialUrl;
     const reference = { id: makeId(context, exception.start, "embedded-exception"), start: exception.start, end: exception.end,
       text: exception.text, family: target.family, targetKind: target.family, targetPath: [...target.path],
       ...(target.inaSection ? {inaSection:target.inaSection} : {}),
-      resolution: exception.resolution || (local ? "local" : "official-source-only"), officialUrl: exception.officialUrl,
+      resolution, officialUrl,
       provenance: "reviewed-exception", ruleId: "embedded-exception",
       ...(exception.historicalOfficialUrl ? {historicalOfficialUrl: exception.historicalOfficialUrl} : {}),
       ...(exception.citationNote ? {citationNote: exception.citationNote} : {}),
@@ -4417,6 +4426,16 @@ function applyExplicitUscEditions(references, text, context = {}) {
   });
 }
 
+const FORMER_INA_242_CITATION_NOTE = "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.";
+
+function formerIna242Destination(reference) {
+  const { houseHref, historicalTargetId, ...clean } = reference;
+  const officialUrl = houseSectionUrl("8", "1252", "1995");
+  return { ...clean, targetKind: "usc", targetTitle: "8", targetSection: "1252", targetEdition: "1995",
+    historicalEditionGuard: true, forceOfficial: true, resolution: "official-source-only",
+    officialUrl, historicalOfficialUrl: officialUrl, citationNote: FORMER_INA_242_CITATION_NOTE };
+}
+
 function applyHistoricalInaContext(references, context, text) {
   if (context.historicalUscSource) return references;
   const formerSections = { "212": "1182", "236": "1226", "238": "1228", "241": "1251", "242": "1252", "243": "1253", "244": "1254" };
@@ -4427,7 +4446,7 @@ function applyHistoricalInaContext(references, context, text) {
     const prefix = text.slice(Math.max(0, reference.start - 110), reference.start);
     const suffix = text.slice(reference.end, reference.end + 220);
     const former = /\b(?:former|old)\s+(?:sections?\s+)?$/i.test(prefix);
-    const dated = /^\s*(?:of\s+(?:the\s+)?(?:INA|Act|Immigration\s+and\s+Nationality\s+Act)\s*)?(?:[,([]\s*)?(?:(?:as\s+)?(?:it\s+)?(?:existed|in\s+effect)|before\s+amended)\b[^.;]{0,140}\b(?:199[0-6]|1997)\b/i.test(suffix);
+    const dated = /^\s*(?:of\s+(?:the\s+)?(?:INA|Act|Immigration\s+and\s+Nationality\s+Act)\s*)?(?:(?:[,([]\s*)?(?:(?:as\s+)?(?:it\s+)?(?:existed|appeared|in\s+effect|designated)|before\s+amended)\b[^.;]{0,140}\b(?:199[0-6]|1997)\b|\(\s*(?:prior\s+to|before)\s+[A-Z][a-z]+\.?\s+\d{1,2},\s*(?:199[0-6]|1997)\s*\))/i.test(suffix);
     const withholding = inaSection === "243" && reference.targetPath?.[0] === "h";
     const suspension = inaSection === "244" && /\bsuspension\s+of\s+deportation\b[^.;]{0,80}$/i.test(prefix);
     if (!former && !dated && !withholding && !suspension) return reference;
@@ -4438,6 +4457,7 @@ function applyHistoricalInaContext(references, context, text) {
         forceOfficial: true, resolution: "unresolved",
         citationNote: "This is an older INA provision. Its printed paragraph is absent from the 1994 U.S. Code; no matching historical destination has been verified." };
     }
+    if (inaSection === "242") return formerIna242Destination(reference);
     const officialUrl = houseSectionUrl("8", section, "1994");
     return { ...reference, targetKind: "usc", targetTitle: "8", targetSection: section, targetEdition: "1994",
       forceOfficial: true, resolution: "official-source-only", officialUrl, historicalOfficialUrl: officialUrl,
@@ -4651,6 +4671,21 @@ function cfrActScopeKey(section, kind = "subpart") {
   return [section?.title, cfrChapterNumber(section), cfrPartNumber(section), kind === "subpart" ? cfrHierarchyNumber(section, "subpart") : "*"].join(":");
 }
 
+function verifiedHistoricalRange(historical) {
+  if (!historical) return null;
+  if (historical.reviewStatus === "visually-reviewed" && /^\d{4}-\d{2}-\d{2}$/.test(historical.validFromDate || "") && /^\d{4}-\d{2}-\d{2}$/.test(historical.validThroughDate || "")) {
+    return { from: historical.validFromDate, through: historical.validThroughDate };
+  }
+  const effectiveEnd = historical.repealEffectiveDate || historical.transferEffectiveDate;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(historical.lastAmendmentDate || "") && /^\d{4}-\d{2}-\d{2}$/.test(effectiveEnd || "")) {
+    const end = new Date(`${effectiveEnd}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() - 1);
+    const through = end.toISOString().slice(0, 10);
+    if (historical.lastAmendmentDate <= through) return { from: historical.lastAmendmentDate, through };
+  }
+  return null;
+}
+
 function applyHistoricalVersionRequirements(references, context, text) {
   const input = String(text || "");
   const source = context.kind === "cfr" ? context.cfrSections?.get(`${context.title}:${context.section}`) : null;
@@ -4660,6 +4695,10 @@ function applyHistoricalVersionRequirements(references, context, text) {
     tail = tail.replace(/^\s*\(redesignated\s+as\s+sections?\s+\d+[A-Za-z]*(?:\([^()]+\))*\)\s*/i, "");
     tail = tail.replace(/^\s*\[[^\]]+\]\s*/, "");
     tail = tail.replace(/^\s*of\s+(?:this\s+title|(?:(?:the|such|that)\s+)?(?:Act|INA|Immigration\s+and\s+Nationality\s+Act))\s*/i, "").replace(/^\s*\[[^\]]+\]\s*/, "");
+    const bareParen = tail.match(/^\s*\(\s*((?:prior\s+to|before)\s+[A-Z][a-z]+\.?\s+\d{1,2},\s*(?:18|19|20)\d{2})\s*\)/i);
+    if (bareParen) return historicalDateRequirement(bareParen[1]);
+    const preIiriraParenClose = tail.match(/^\s*((?:prior\s+to|before)\s+April\s+1,\s*1997)(?=\s*\))/i);
+    if (preIiriraParenClose) return historicalDateRequirement(preIiriraParenClose[1]);
     const match = tail.match(/^\s*(?:[\[\](),]\s*)*(?:(?:as\s+)?(?:(?:it|so)\s+)?(?:existed|in\s+effect|designated)|before\s+amended)\b[^;]{0,180}/i);
     if (!match) return null;
     const direct = historicalDateRequirement(match[0]);
@@ -4674,7 +4713,7 @@ function applyHistoricalVersionRequirements(references, context, text) {
     const required = qualifier(input.slice(reference.end));
     if (required) requirements.set(reference, required);
     else if (defined && reference.inaSection) requirements.set(reference, defined);
-    else if (!reference.targetEdition && (/(?:\bformer\s+(?:section\s+)?)$/i.test(input.slice(Math.max(0, reference.start - 32), reference.start)) ||
+    else if (!reference.targetEdition && (/(?:\bformer\s+(?:sections?\s+)?)$/i.test(input.slice(Math.max(0, reference.start - 32), reference.start)) ||
       /^\s+of\s+former\s+Title\s+\d/i.test(input.slice(reference.end)))) requirements.set(reference, {date:null,wording:"the former Code provision"});
   }
   for (const reference of references) {
@@ -4699,15 +4738,37 @@ function applyHistoricalVersionRequirements(references, context, text) {
        (parallel && reference.start>=clauseEnd && reference.end<=clauseEnd+parallel[0].length))) requirements.set(reference, required);
   }
   const ordered = [...references].sort((a,b) => a.start-b.start);
+  const preIiriraIna = new Set(["235","236","238","241","242","242a","242b","243","244"]);
+  const preIiriraUsc = new Set(["1225","1226","1228","1251","1252","1252a","1252b","1253","1254"]);
+  const isPreIiriraMember = item => preIiriraIna.has(String(item.inaSection || "").toLowerCase()) ||
+    (String(item.targetTitle || "8") === "8" && preIiriraUsc.has(String(item.targetSection || "").toLowerCase()));
+  // Forward-propagate an express "former sections ..." lead-in across a
+  // coordinated list (for example, "former sections 236 or 242 of the Act").
+  for (let index = 1; index < ordered.length; index++) {
+    const previous = ordered[index - 1], reference = ordered[index];
+    if (!["usc","ina"].includes(previous.family) || !["usc","ina"].includes(reference.family)) continue;
+    if (previous.targetTitle !== reference.targetTitle || requirements.has(reference)) continue;
+    const leadFormer = /\bformer\s+sections?\s*$/i.test(input.slice(Math.max(0, previous.start - 32), previous.start)) ||
+      (requirements.get(previous)?.fromFormerList === true);
+    if (!leadFormer) continue;
+    const bridge = input.slice(previous.end, reference.start);
+    if (/^\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|through|to)\s+)(?:(?:sections?|§{1,2})\s*)?$/i.test(bridge)) {
+      requirements.set(reference, { date: null, wording: "the former Code provision", fromFormerList: true });
+    }
+  }
   for (let index=ordered.length-1; index>0; index--) {
     const reference=ordered[index], required=requirements.get(reference);
     if (!required || !["usc","ina"].includes(reference.family)) continue;
     const previous=ordered[index-1];
-    if (!["usc","ina"].includes(previous.family) || previous.targetTitle!==reference.targetTitle || (previous.targetEdition && !/^This is a former INA provision\./.test(previous.citationNote||"")) || (requirements.has(previous) && requirements.get(previous).wording!=="the former Code provision")) continue;
+    if (!["usc","ina"].includes(previous.family) || previous.targetTitle!==reference.targetTitle) continue;
+    const reviewedEdition = previous.ruleId === "historical-reviewed-reference" && Boolean(previous.targetEdition);
+    if (previous.targetEdition && !reviewedEdition && !/^This is a former INA provision\./.test(previous.citationNote||"") && previous.citationNote !== FORMER_INA_242_CITATION_NOTE) continue;
+    if (requirements.has(previous) && requirements.get(previous).wording!=="the former Code provision") continue;
     // A parenthetical attached to the final distinct provision does not date
     // the preceding provisions. Repeated subdivisions share their section;
     // a list expressly introduced as former provisions shares that identity.
-    if (previous.targetSection!==reference.targetSection && !(context.kind==="cfr" && required.date && required.date<"1997-04-01" && ["235","236","238","241","242","242a","242b","243","244"].includes(String(previous.inaSection).toLowerCase()) && ["235","236","238","241","242","242a","242b","243","244"].includes(String(reference.inaSection).toLowerCase())) && !/\bformer(?:\s+sections?\b[^.;]{0,240})?\s*$/i.test(input.slice(0,previous.start))) continue;
+    const sharedPreIirira = context.kind==="cfr" && required.date && required.date<"1997-04-01" && isPreIiriraMember(previous) && isPreIiriraMember(reference);
+    if (previous.targetSection!==reference.targetSection && !sharedPreIirira && !/\bformer(?:\s+sections?\b[^.;]{0,240})?\s*$/i.test(input.slice(0,previous.start))) continue;
     const bridge=input.slice(previous.end,reference.start);
     if (/^\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|through|to)\s+)(?:(?:sections?|§{1,2})\s*)?$/i.test(bridge)) requirements.set(previous,required);
   }
@@ -4719,20 +4780,32 @@ function applyHistoricalVersionRequirements(references, context, text) {
         citationNote:`The source specifies the regulation ${required.wording}. No text verified for that date is available for this locator.`};
     }
     if (!required || !["ina", "usc"].includes(reference.family) || !reference.targetSection) return reference;
-    if (reference.ruleId==='historical-reviewed-reference' && reference.targetEdition && new RegExp('^\\s*\\(' + reference.targetEdition + '\\)').test(input.slice(reference.end))) {
-      return {...reference,forceOfficial:true,resolution:'official-source-only',
-        citationNote:reference.citationNote || `This source specifies the law ${required.wording}. The reviewed official link opens the ${reference.targetEdition} U.S. Code edition.`};
-    }
     const section = required.date && required.date < "1997-04-01" && formerIna[reference.inaSection] || reference.targetSection;
     const title = String(reference.targetTitle || "8"), target = context.uscSections?.get(`${title}:${section}`), historical = target?.historical;
-    const verified = required.date && historical?.reviewStatus === "visually-reviewed" && historical.validFromDate <= required.date && required.date <= historical.validThroughDate;
+    const range = verifiedHistoricalRange(historical);
+    const verified = Boolean(required.date && range && range.from <= required.date && required.date <= range.through);
     const { houseHref, targetEdition, historicalOfficialUrl, historicalTargetId, ...clean } = reference;
     const local = verified && String(target.section) === String(section) && localUscTarget(context, title, section, reference.targetPath);
+    if (local) {
+      return { ...clean, targetTitle: title, targetSection: section, targetKind: "usc", historicalEditionGuard: true,
+        resolution: "local", forceOfficial: false,
+        officialUrl: historical.sourceUrl, historicalOfficialUrl: historical.sourceUrl,
+        citationNote: `The historical text is verified for ${required.wording}.` };
+    }
+    if (reference.ruleId === "historical-reviewed-reference" && reference.targetEdition) {
+      const reviewedUrl = reference.historicalOfficialUrl || reference.officialUrl || houseSectionUrl(title, section, reference.targetEdition);
+      return { ...reference, forceOfficial: true, resolution: "official-source-only",
+        officialUrl: reviewedUrl, historicalOfficialUrl: reviewedUrl,
+        citationNote: reference.citationNote || (title === "8" && section === "1252"
+          ? FORMER_INA_242_CITATION_NOTE.replace("1995 U.S. Code edition", `${reference.targetEdition} U.S. Code edition`)
+          : `This source specifies the law ${required.wording}. The reviewed official link opens the ${reference.targetEdition} U.S. Code edition.`) };
+    }
+    if (title === "8" && section === "1252" && (!required.date || required.date < "1997-04-01")) {
+      return formerIna242Destination(reference);
+    }
     return { ...clean, targetTitle: title, targetSection: section, targetKind: "usc", historicalEditionGuard: true,
-      resolution: local ? "local" : "unresolved", forceOfficial: false,
-      ...(local ? { officialUrl: historical.sourceUrl, historicalOfficialUrl: historical.sourceUrl } : { officialUrl: "" }),
-      citationNote: local ? `The historical text is verified for ${required.wording}.`
-        : `The source specifies the law ${required.wording}. No text verified for that date is available for this locator.` };
+      resolution: "unresolved", forceOfficial: false, officialUrl: "",
+      citationNote: `The source specifies the law ${required.wording}. No text verified for that date is available for this locator.` };
   });
 }
 
@@ -5134,7 +5207,11 @@ function legalReferenceContext(corpus) {
   }
   const completeCfrTitles=new Set([...String(corpus.cfr?.coverage?.core||'').matchAll(/Complete\s+current\s+Title\s+(\d+)\s+CFR/gi)].map(match=>match[1]));
   return { uscHierarchyLinks: corpus.uscHierarchyLinks, uscHierarchyTargets, uscSections, uscPaths, uscUnits, uscSiblingLists, uscCanonicalPaths, cfrSections, completeCfrTitles, historicalCfrActScopes, cfrHierarchyTargets, cfrPaths, cfrUnits, cfrSiblingLists, inaMap, namedActs, embeddedExceptions, houseFootnotes, uscSourceArtifact, cfrSourceArtifacts, legalReferencePolicy: corpus.legalReferencePolicy || null,
-    historicalLocatorCorrections: corpus.historicalLocatorCorrections || [] };
+    historicalLocatorCorrections: corpus.historicalLocatorCorrections || [],
+    knownUscSections: corpus.knownUscSections instanceof Set ? corpus.knownUscSections : null,
+    knownCfrSections: corpus.knownCfrSections instanceof Set ? corpus.knownCfrSections : null,
+    unreviewedExtendedTitle: Boolean(corpus.unreviewedExtendedTitle),
+    ...(typeof corpus.positiveLaw === "boolean" ? { positiveLaw: corpus.positiveLaw } : {}) };
 }
 
 function applyGeneratedLegalReferences(corpus) {

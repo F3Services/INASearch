@@ -24,9 +24,10 @@ function trimTarget(parts) {
   return parts.join("|");
 }
 
+let cachedBrowserDecode = null;
+
 function projectReferenceTargets(packing, uses) {
   if (!Array.isArray(packing?.legalTargets)) return;
-  let browserDecode;
   const nodeDecode = (target, text) => expandReference([1, 0, text.length, 0], text, [], null, [target]);
   for (const [index, texts] of uses) {
     const original = packing.legalTargets[index];
@@ -41,10 +42,10 @@ function projectReferenceTargets(packing, uses) {
       reduced[15] = parts[15] === suffix ? "" : parts[15].slice(0, -suffix.length - 1);
       candidates.push(trimTarget(reduced));
     }
-    browserDecode ||= createBrowserReferenceDecoder();
+    cachedBrowserDecode ||= createBrowserReferenceDecoder();
     const candidate = candidates.find(target => texts.every(text =>
       isDeepStrictEqual(nodeDecode(original, text), nodeDecode(target, text)) &&
-      isDeepStrictEqual(browserDecode(original, text), browserDecode(target, text))));
+      isDeepStrictEqual(cachedBrowserDecode(original, text), cachedBrowserDecode(target, text))));
     if (candidate !== undefined) packing.legalTargets[index] = candidate;
   }
 }
@@ -82,6 +83,11 @@ function prepareDeliveryCorpus(source) {
   }
   for (const key of BUILD_METADATA_FIELDS) if (corpus.legalReferenceMetadata) delete corpus.legalReferenceMetadata[key];
   for (const key of ["sources", "references", "hydratedAtRuntime"]) if (corpus.legalReferencePacking) delete corpus.legalReferencePacking[key];
+  if (Array.isArray(corpus.timeMentionResolutions?.resolutions)) {
+    corpus.timeMentionResolutions.resolutions = corpus.timeMentionResolutions.resolutions.filter(entry => !String(entry.sourceId || "").startsWith("usc-"));
+  }
+  for (const key of ["fields", "mentions", "manualResolutions"]) if (corpus.timeMentionMetadata) delete corpus.timeMentionMetadata[key];
+  for (const key of ["sources", "mentions"]) if (corpus.timeMentionPacking) delete corpus.timeMentionPacking[key];
   const targetUses = new Map();
   function visit(value) {
     if (!value || typeof value !== "object") return;

@@ -42,6 +42,7 @@ function testRuntimeBlocks() {
   const runtimes = [
     ["INSERTIONS", "inaSearchInsertionsRuntime", "INASearch-Insertions.js", "INA_SEARCH_INSERTIONS"],
     ["ANNOTATIONS", "inaSearchAnnotationsRuntime", "INASearch-Annotations.js", "INA_SEARCH_ANNOTATIONS"],
+    ["TIME", "inaSearchTimeRuntime", "INASearch-Time.js", "INA_SEARCH_TIME"],
     ["COMMAND", "inaSearchCommandRuntime", "INASearch-Command.js", "INA_SEARCH_COMMAND"],
     ["WORKSPACE", "inaSearchWorkspaceRuntime", "INASearch-Workspace.js", "INA_SEARCH_WORKSPACE"],
     ["OCCURRENCE", "inaSearchOccurrenceRuntime", "INASearch-Occurrence.js", "INA_SEARCH_OCCURRENCE"],
@@ -135,6 +136,13 @@ function testAutomaticCitationViewSwitching() {
     }
   });
   const blank = assignedObject("INASearch-Profile.js", "INA_SEARCH_PROFILE");
+  assert.strictEqual(runtime.defaultProfile().preferences.suppressContainedMatches,true,'New profiles hide contained matches');
+  assert.strictEqual(blank.preferences.suppressContainedMatches,true,'Embedded profiles hide contained matches');
+  for(const value of [undefined,false,true]) {
+    const imported=runtime.normalizeProfile({...blank,preferences:{suppressContainedMatches:value}});
+    assert.strictEqual(imported.preferences.suppressContainedMatches,value!==false,'Older profiles default on and explicit opt-outs survive import');
+    assert.strictEqual(runtime.normalizeProfile(plain(imported)).preferences.suppressContainedMatches,value!==false,'Preference survives a saved profile round trip');
+  }
   const cases = [
     ["new profile", runtime.defaultProfile().preferences, false],
     ["embedded profile", runtime.normalizeProfile(blank).preferences, false],

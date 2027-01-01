@@ -5,12 +5,16 @@
  * its own citation-prefix classifier when deciding whether untagged input is legal
  * navigation or an ordinary text search.
  */
-(function installINASearchCommand(factory) {
+(function installINASearchCommand(root, factory) {
   "use strict";
-  const api = factory();
+  const timeRuntime = typeof module === "object" && module.exports
+    ? require("./INASearch-Time")
+    : (typeof window !== "undefined" && window.INA_SEARCH_TIME) || root?.INA_SEARCH_TIME || null;
+  const api = factory(timeRuntime);
   if (typeof module === "object" && module.exports) module.exports = api;
   if (typeof window !== "undefined") window.INA_SEARCH_COMMAND = api;
-})(function createINASearchCommand() {
+  if (root) root.INA_SEARCH_COMMAND = api;
+})(typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : this, function createINASearchCommand(timeRuntime) {
   "use strict";
 
   const STATUTE_COMMON_LEVELS = Object.freeze([
@@ -31,7 +35,36 @@
   function modifierListComma(input, index, tokenStart) {
     if (input[index] !== "," || !input[index + 1] || /[\s,)]/.test(input[index + 1])) return false;
     const token = input.slice(tokenStart, index);
-    return /^(?:in|is|has):[^\s()]*$/i.test(token) || /^common:[^,\s()]*$/i.test(token);
+    return /^(?:in|is|has|time):[^\s()]*$/i.test(token) || /^common:[^,\s()]*$/i.test(token);
+  }
+
+  function extractTimeSpans(value) {
+    if (!timeRuntime?.readTimeOperand) return [];
+    const input = String(value || ""), spans = [];
+    let cursor = 0;
+    while (cursor < input.length) {
+      const ch = input[cursor];
+      if (ch === "\\") { cursor += 2; continue; }
+      if (ch === '"') {
+        let end = cursor + 1;
+        while (end < input.length) { if (input[end] === "\\") end += 2; else if (input[end++] === '"') break; }
+        cursor = end;
+        continue;
+      }
+      const tag = (cursor === 0 || /[\s(-]/.test(input[cursor - 1])) && input.slice(cursor).match(/^time:\s*/i);
+      if (!tag) { cursor += 1; continue; }
+      const start = cursor;
+      cursor += tag[0].length;
+      while (cursor < input.length) {
+        const read = timeRuntime.readTimeOperand(input, cursor);
+        if (!read.value) break;
+        cursor = read.end;
+        if (input[cursor] !== "," || /\s/.test(input[cursor + 1] || "")) break;
+        cursor += 1;
+      }
+      spans.push({ start, end: cursor });
+    }
+    return spans;
   }
 
   function normalizeAuthority(value) {
@@ -116,7 +149,7 @@
   function scanCommandSegments(value) {
     const input = String(value || "");
     const boundaries = [];
-    const scopeSpans = extractQueryScopes(input).spans;
+    const scopeSpans = [...extractQueryScopes(input).spans, ...extractTimeSpans(input)];
     const errors = [];
     let start = 0;
     let depth = 0;
@@ -629,6 +662,15 @@
     if (tail.startsWith('"')) return {value:tail.slice(1),end:input.length,status:"incomplete"};
     const content = tail.match(/^(law|notes|annotations|highlights-exact|highlights)(?=$|[\s,)])/i);
     if (content) return { value: content[1].toLowerCase(), end: start + content[0].length };
+    const catalogTag = tail.match(/^(ptar|refs|cited):/i);
+    if (catalogTag) {
+      const tagStart = start + catalogTag[0].length;
+      const innerAuth = input.slice(tagStart).match(/^(?:ina|(?:\d+[a-z]?\s*)?u\.?\s*s\.?\s*c\.?|statutes?|(?:\d+\s*)?c\.?\s*f\.?\s*r\.?|regulations?)(?=$|[\s,)])/i);
+      if (innerAuth) return { value: input.slice(start, tagStart + innerAuth[0].length), end: tagStart + innerAuth[0].length, status: "complete", catalogTag: true };
+      const innerLoc = readCitationLocator(input, tagStart);
+      if (innerLoc) return { value: input.slice(start, innerLoc.end), end: innerLoc.end, status: innerLoc.status, catalogTag: true };
+      return { value: catalogTag[0], end: tagStart, status: "incomplete", catalogTag: true };
+    }
     const locator = readCitationLocator(input, start);
     if (locator) return locator;
     const word = tail.match(/^[^\s,)]+/);
@@ -695,10 +737,37 @@
       if (/\s/.test(input[cursor])) { cursor++; continue; }
       const start = cursor, ch = input[cursor];
       if (ch === '(' || ch === ')' || ch === '-') { tokens.push({type: ch === '(' ? 'open' : ch === ')' ? 'close' : 'not', start, end: ++cursor}); continue; }
-      const tag = input.slice(cursor).match(/^(in|cites|is|has|common|word):\s*/i);
+      const tag = input.slice(cursor).match(/^(in|cites|is|has|common|word|time):\s*/i);
       if (tag) {
         const name = tag[1].toLowerCase(); cursor += tag[0].length; forcedSearch = true;
         if (name === 'word') { tokens.push({type:'word-mode',start,end:cursor}); continue; }
+        if (name === 'time') {
+          const leaves = [];
+          do {
+            const read = timeRuntime ? timeRuntime.readTimeOperand(input, cursor) : { value: input.slice(cursor).match(/^[^\s,()]+/)?.[0] || '', end: cursor + (input.slice(cursor).match(/^[^\s,()]+/)?.[0].length || 0) };
+            if (!read.value && !read.quoted) { fail('missing-time-value', 'Enter a time period or year after time:.', cursor, true); break; }
+            cursor = read.end;
+            if (read.quoted && read.status === 'incomplete') {
+              fail('open-quote', 'The quoted phrase is not finished.', start, true);
+              leaves.push({ type: 'time', value: read.value, quoted: true });
+              break;
+            }
+            const parsed = read.parsed || (timeRuntime ? timeRuntime.parseSingleTimeQuery(read.value) : { ok: false, status: 'invalid', message: 'Time search runtime is unavailable.' });
+            if (!parsed.ok) {
+              fail(parsed.status === 'incomplete' ? 'incomplete-time-modifier' : 'invalid-time-modifier', parsed.message, start, parsed.status === 'incomplete');
+              leaves.push({ type: 'time', value: read.value, ...(read.quoted ? { quoted: true } : {}) });
+            } else {
+              leaves.push({ type: 'time', value: read.value, ...(read.quoted ? { quoted: true } : {}), spec: parsed.spec, canonical: parsed.spec.canonical });
+            }
+            if (input[cursor] !== ',' || /\s/.test(input[cursor + 1] || '')) break;
+            cursor++;
+          } while (cursor <= input.length);
+          if (leaves.length) {
+            const node = leaves.length === 1 ? leaves[0] : { type: 'or', children: leaves, commaList: 'time' };
+            tokens.push({ type: 'node', node, start, end: cursor });
+          }
+          continue;
+        }
         if (name === 'in' || name === 'cites' || name === 'is') {
           const values = [], leaves = [];
           do {
@@ -709,8 +778,9 @@
             if (read.status === 'incomplete') fail('incomplete-citation', 'Finish the citation operand.', start, true);
             const personal = PERSONAL_SCOPES.has(read.value.toLowerCase()) || read.value.toLowerCase() === 'law';
             const authorityOnly = normalizeAuthority(read.value);
-            const syntax = personal || authorityOnly ? null : readCitationLocator(read.value, 0, {whole:true});
-            if (!personal && !authorityOnly && !syntax) fail('invalid-in-modifier', `“${read.value}” is not a legal citation or supported scope.`, start);
+            const isCatalogTag = /^(?:ptar|refs|cited):/i.test(read.value);
+            const syntax = personal || authorityOnly || isCatalogTag ? null : readCitationLocator(read.value, 0, {whole:true});
+            if (!personal && !authorityOnly && !isCatalogTag && !syntax) fail('invalid-in-modifier', `“${read.value}” is not a legal citation or supported scope.`, start);
             else if (syntax?.status === 'invalid' && read.status !== 'invalid') fail('invalid-citation','The citation operand is malformed.',start);
             else if (syntax?.status === 'incomplete' && read.status !== 'incomplete') fail('incomplete-citation','Finish the citation operand.',start,true);
             const leaf = {type:name, value:read.value,...(authorityOnly ? {authority:authorityOnly} : {})};
@@ -758,7 +828,39 @@
         }
       }
       if (!text) fail('empty-term', 'An empty quoted phrase cannot be searched.', start);
-      else tokens.push(!escaped && kind === 'word' && /^or$/i.test(text) ? {type:'or',start,end:cursor} : {type:'node',node:{type:'atom',kind,value:text,raw:input.slice(start,cursor),mode:'substring'},start,end:cursor});
+      else tokens.push(!escaped && kind === 'word' && /^or$/i.test(text) ? {type:'or',start,end:cursor} : {type:'node',escaped,node:{type:'atom',kind,value:text,raw:input.slice(start,cursor),mode:'substring'},start,end:cursor});
+    }
+    if (timeRuntime?.matchImplicitTimeAt) {
+      let idx = 0;
+      while (idx < tokens.length) {
+        if (tokens[idx].type === 'word-mode') {
+          idx += 1;
+          while (idx < tokens.length && tokens[idx].type === 'not') idx += 1;
+          if (tokens[idx]?.type === 'open') {
+            let depth = 1;
+            idx += 1;
+            while (idx < tokens.length && depth > 0) {
+              if (tokens[idx].type === 'open') depth += 1;
+              else if (tokens[idx].type === 'close') depth -= 1;
+              idx += 1;
+            }
+            continue;
+          }
+          idx += 1;
+          continue;
+        }
+        const implicit = timeRuntime.matchImplicitTimeAt(tokens, idx);
+        if (implicit) {
+          forcedSearch = true;
+          tokens.splice(idx, implicit.consumed, {
+            type: 'node',
+            node: { type: 'time', implicit: true, value: implicit.value, spec: implicit.spec, canonical: implicit.spec.canonical },
+            start: implicit.start,
+            end: implicit.end
+          });
+        }
+        idx += 1;
+      }
     }
     function combine(type, children) { return children.length === 1 ? children[0] : {type,children}; }
     let position = 0;
@@ -860,13 +962,17 @@
   function serializeAtom(atom) {
     if (atom?.kind === "phrase") return escapePhrase(atom.value);
     const value = String(atom?.value || "");
-    if (/^(?:or)$/i.test(value) || /^(?:in|is|cites|has|common|word):/i.test(value)) return `\\${value}`;
+    if (/^(?:or)$/i.test(value) || /^(?:in|is|cites|has|common|word|time):/i.test(value)) return `\\${value}`;
     return value.replace(/([\\\s(),"])/g, "\\$1").replace(/^-/g, "\\-");
   }
 
   function serializeExpression(node, root = false) {
     if (!node) return '';
     if (node.type === 'atom') return `${node.mode === 'word' ? 'word:' : ''}${serializeAtom(node)}`;
+    if (node.type === 'time') return node.implicit ? String(node.value || '') : `time:${node.quoted ? escapePhrase(node.value) : node.value}`;
+    if (node.type === 'or' && node.commaList === 'time' && (node.children || []).every(child => child.type === 'time' && !child.implicit)) {
+      return `time:${node.children.map(child => child.quoted ? escapePhrase(child.value) : child.value).join(',')}`;
+    }
     if (node.type === 'in' || node.type === 'cites') return `${node.type}:${node.value}`;
     if (node.type === 'has') return `has:${node.kinds.join(',')}`;
     if (node.type === 'not') return `-${serializeExpression(node.child)}`;
@@ -915,13 +1021,22 @@
 
   function hasForcedSearchToken(lexed) {
     let depth = 0;
-    for (let index = 0; index < (lexed?.tokens || []).length; index += 1) {
-      const token = lexed.tokens[index];
+    const rawTokens = lexed?.tokens || [];
+    for (let index = 0; index < rawTokens.length; index += 1) {
+      const token = rawTokens[index];
       if (token.type === "open") { depth += 1; continue; }
       if (token.type === "close") { depth = Math.max(0, depth - 1); continue; }
       if (token.type !== "atom" || token.kind !== "word" || token.escaped || depth > 0) continue;
       const value = normalizedWord(token.value);
-      if (/^-|^(?:in|is|cites|has|common|word):/.test(value) || value === "or") return true;
+      if (/^-|^(?:in|is|cites|has|common|word|time):/.test(value) || value === "or") return true;
+    }
+    if (timeRuntime?.matchImplicitTimeAt && rawTokens.length) {
+      const wrapped = rawTokens.map(token => token.type === "atom"
+        ? { type: "node", escaped: token.escaped, node: token, start: token.start, end: token.end }
+        : token);
+      for (let index = 0; index < wrapped.length; index += 1) {
+        if (timeRuntime.matchImplicitTimeAt(wrapped, index)) return true;
+      }
     }
     return false;
   }

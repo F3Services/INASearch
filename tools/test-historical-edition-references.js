@@ -132,7 +132,10 @@ vm.runInContext(require('./test-function-source')(template,'hydrateLegalReferenc
 api.hydrateLegalReferences(browserMissingArchive,browserMissingArchive);
 const hydrated=browserMissingArchive.title8.sections[0].body[0].references[0];
 assert.equal(hydrated.resolution,'unresolved');
-assert.equal(api.legalReferenceHtml(hydrated,hydrated.text),hydrated.text,'Unknown archive must not render a clickable link');
+const unavailableHtml=api.legalReferenceHtml(hydrated,hydrated.text);
+assert(!unavailableHtml.includes('<a') && !unavailableHtml.includes('href=') && !unavailableHtml.includes('data-show-citation'), 'Unknown archive must not render a navigable link');
+assert(unavailableHtml.includes('reference-unavailable') && unavailableHtml.includes('role="button"') && unavailableHtml.includes('data-reference-resolution="unresolved"') && unavailableHtml.includes('data-reference-url=""'), 'Unknown archive renders an explanatory unavailable trigger with no destination URL');
+assert.equal(api.legalReferenceHtml(hydrated,hydrated.text,{plainText:true}),hydrated.text,'Plain-text copy preserves exact source wording');
 console.log('PASS unsupported historical editions stay unresolved through Node and browser packing');
 
 const noteText = '8 U.S.C. 1522 note';
@@ -339,3 +342,101 @@ for(const delivered of [crossTitleCorpus,crossTitleBrowser]) {
  assert(!api.legalReferenceCitation(cross).includes('Title I'),'The rendered action must not claim an unsupported title ancestor');
 }
 console.log('PASS cross-section Act scope is distinct from explicit title scope through Node/browser delivery');
+
+// Pre-IIRIRA INA 242 (former 8 U.S.C. 1252), bare date qualifiers, parallel
+// propagation, verified historical-ina.json 242A/242B intervals, reviewed
+// historical locators, and stale officialUrl clearing on unresolved exceptions.
+const preIiriraCorpus = {
+  title8: { sections: [
+    { title: 8, section: '1226', heading: 'Apprehension and detention of aliens', body: [] },
+    { title: 8, section: '1228', heading: 'Expedited removal of aliens convicted of committing aggravated felonies', body: [] },
+    { title: 8, section: '1229a', heading: 'Removal proceedings', body: [] },
+    { title: 8, section: '1252', heading: 'Judicial review of orders of removal', body: [] },
+    { title: 8, section: '1252a', status: 'transferred', heading: 'Expedited deportation',
+      historical: { sourceUrl: 'https://www.govinfo.gov/content/pkg/USCODE-1995-title8/pdf/USCODE-1995-title8.pdf#page=154', versionLabel: 'Reconstructed historical text immediately before transfer effective 1997-04-01', lastAmendmentDate: '1996-09-30', transferEffectiveDate: '1997-04-01' },
+      body: [{ label: 'a', text: 'Former expedited deportation.' }] },
+    { title: 8, section: '1252b', status: 'repealed', heading: 'Deportation procedures',
+      historical: { sourceUrl: retainedArchive, versionLabel: 'Final text immediately before repeal effective 1997-04-01', lastAmendmentDate: '1996-09-30', repealEffectiveDate: '1997-04-01' },
+      body: [{ label: 'c', children: [{ label: '3', children: [{ label: 'B', text: 'Motion to reopen.' }] }] }] }
+  ] },
+  inaCrosswalk: [
+    { inaSection: '236', uscSection: '1226', localSection: '1226' },
+    { inaSection: '238', uscSection: '1228', localSection: '1228' },
+    { inaSection: '240', uscSection: '1229a', localSection: '1229a' },
+    { inaSection: '242', uscSection: '1252', localSection: '1252' },
+    { inaSection: '242A', uscSection: '1252a', localSection: '1252a', historicalMapping: true },
+    { inaSection: '242B', uscSection: '1252b', localSection: '1252b', historicalMapping: true }
+  ],
+  legalReferencePolicy: { schemaVersion: 1, reviewedAt: '2026-08-21', scopes: [
+    { id: 't8-ch1', match: { title: '8', chapter: 'I' }, basis: { citation: '8 CFR 1.2', sectionId: '8:1.2', excerpt: 'Act means INA.', sourceUrl: 'https://www.ecfr.gov/current/title-8/part-1/section-1.2' } }
+  ] },
+  cfr: { parts: [], sections: [
+    { id: '8:1.2', title: '8', chapter: 'I', part: '1', section: '1.2', blocks: [{ t: 'p', x: 'Act means INA.' }] },
+    { id: '8:214.1', title: '8', chapter: 'I', part: '214', section: '214.1', blocks: [
+      { t: 'p', a: '(c)(4)(i)(D)', x: '(D) The applicant or beneficiary is not the subject of deportation proceedings under section 242 of the Act (prior to April 1, 1997) or removal proceedings under section 240 of the Act.' }
+    ] },
+    { id: '8:214.14', title: '8', chapter: 'I', part: '214', section: '214.14', blocks: [
+      { t: 'p', x: 'proceedings initiated under former sections 236 or 242 of the Act, 8 U.S.C. 1226 and 1252 (as in effect prior to April 1, 1997), and who wishes to apply.' }
+    ] },
+    { id: '8:318.1', title: '8', chapter: 'I', part: '318', section: '318.1', blocks: [
+      { t: 'p', x: '(including a charging document issued to commence proceedings under sections 236 or 242 of the Act prior to April 1, 1997) shall be regarded as a warrant.' }
+    ] },
+    { id: '8:1003.24', title: '8', chapter: 'I', part: '1003', section: '1003.24', blocks: [
+      { t: 'p', x: 'filed pursuant to section 242B(c)(3)(B) of the Act (8 U.S.C. 1252b(c)(3)(B)), as it existed prior to April 1, 1997, or under section 242 or 242A (redesignated as section 238) of the Act (as in effect prior to April 1, 1997).' }
+    ] },
+    { id: '8:214.204', title: '8', chapter: 'I', part: '214', section: '214.204', blocks: [
+      { t: 'p', x: 'deportation proceedings under former sections 236 or 242 of the Act (as in effect prior to April 1, 1997), and who wishes to apply.' }
+    ] }
+  ] },
+  historicalLocatorCorrections: [
+    { id: 'test-214-204-242', kind: 'cfr', title: '8', section: '214.204', field: 'x',
+      sourceFingerprint: (() => { let h = 2166136261; for (const c of 'deportation proceedings under former sections 236 or 242 of the Act (as in effect prior to April 1, 1997), and who wishes to apply.') { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return `fnv1a-${(h >>> 0).toString(16).padStart(8, '0')}`; })(),
+      start: 53, end: 67, text: '242 of the Act', target: { title: '8', section: '1252', path: [], edition: '1994' } }
+  ],
+  legalReferenceExceptions: {
+    schemaVersion: 1, resolverVersion: 'embedded-v1', reviewedAt: '2026-12-31',
+    exceptions: [{
+      id: 'test-unresolved-clears-prelim',
+      sourceArtifact: 'https://www.ecfr.gov/current/title-8/part-1/section-1.2',
+      sourceId: 'cfr-8:1.2-0', sourceField: 'x',
+      sourceTextSha256: require('node:crypto').createHash('sha256').update('Act means INA.').digest('hex'),
+      start: 0, end: 3, text: 'Act',
+      reason: 'Synthetic unresolved test exception.',
+      officialUrl: 'https://uscode.house.gov/view.xhtml?edition=prelim&num=0&req=granuleid%3AUSC-prelim-title8-section1252',
+      citationNote: 'No verified historical destination.',
+      resolution: 'unresolved', reviewedAt: '2026-12-31',
+      target: { family: 'usc', title: '8', section: '1252', path: [] }
+    }]
+  }
+};
+engine.applyGeneratedLegalReferences(preIiriraCorpus);
+const r2141 = preIiriraCorpus.cfr.sections.find(s => s.id === '8:214.1').blocks[0].xReferences;
+const r2141_242 = r2141.find(r => r.text === 'section 242 of the Act');
+assert.equal(r2141_242?.resolution, 'official-source-only', '8 CFR 214.1(c)(4)(i)(D) INA 242 routes to verified 1995 U.S. Code archive');
+assert.equal(r2141_242.targetEdition, '1995');
+assert.match(r2141_242.officialUrl, /USC-1995-title8-section1252/);
+assert.match(r2141_242.citationNote, /Former INA 242.*deportation proceedings.*INA 240.*judicial review/i);
+assert.equal(r2141.find(r => r.text === 'section 240 of the Act')?.resolution, 'local');
+const r21414 = preIiriraCorpus.cfr.sections.find(s => s.id === '8:214.14').blocks[0].xReferences;
+assert.equal(r21414.find(r => r.text === '242 of the Act')?.resolution, 'official-source-only', 'Parallel propagation prevents 8 CFR 214.14 INA 242 from linking to current judicial review');
+assert.equal(r21414.find(r => r.text === '242 of the Act')?.targetEdition, '1995');
+assert.equal(r21414.find(r => r.text === '1252')?.resolution, 'official-source-only');
+assert.equal(r21414.find(r => r.text === '1252')?.targetEdition, '1995');
+const r3181 = preIiriraCorpus.cfr.sections.find(s => s.id === '8:318.1').blocks[0].xReferences;
+assert.equal(r3181.find(r => r.text === '242 of the Act')?.resolution, 'official-source-only');
+assert.equal(r3181.find(r => r.text === '242 of the Act')?.targetEdition, '1995');
+assert.equal(r3181.find(r => r.text === 'sections 236')?.resolution, 'unresolved', 'Unverified pre-1997 INA 236 must not link to current 8 U.S.C. 1226');
+const r100324 = preIiriraCorpus.cfr.sections.find(s => s.id === '8:1003.24').blocks[0].xReferences;
+assert.equal(r100324.find(r => r.text === '8 U.S.C. 1252b(c)(3)(B)')?.resolution, 'local', 'Verified historical-ina.json 1252b resolves locally for prior to April 1, 1997');
+assert.equal(r100324.find(r => r.text === '242A')?.resolution, 'local', 'Verified historical-ina.json 1252a resolves locally for prior to April 1, 1997');
+assert.equal(r100324.find(r => r.text === 'section 242')?.resolution, 'official-source-only');
+assert.equal(r100324.find(r => r.text === 'section 238')?.resolution, 'local');
+const r214204 = preIiriraCorpus.cfr.sections.find(s => s.id === '8:214.204').blocks[0].xReferences;
+const r214204_242 = r214204.find(r => r.text === '242 of the Act');
+assert.equal(r214204_242?.ruleId, 'historical-reviewed-reference');
+assert.equal(r214204_242?.resolution, 'official-source-only', 'Reviewed historical locators are not clobbered by applyHistoricalVersionRequirements');
+assert.equal(r214204_242?.targetEdition, '1994');
+const clearedException = preIiriraCorpus.cfr.sections.find(s => s.id === '8:1.2').blocks[0].xReferences.find(r => r.ruleId === 'embedded-exception');
+assert.equal(clearedException?.resolution, 'unresolved');
+assert.equal(clearedException?.officialUrl, '', 'Unresolved embedded exceptions must never leak a current prelim officialUrl');
+console.log('PASS pre-IIRIRA INA 242 historical links, 242A/242B verified local bodies, reviewed locator preservation, and unresolved URL clearing.');

@@ -6,9 +6,14 @@
   const runtime = scope.INA_SEARCH_OCCURRENCE;
   const storage = scope.INASearchStorage;
   const packing = scope.INASearchCorpusPacking;
+  const shardsRuntime = scope.INASearchCorpusShards;
   if (!runtime) throw new Error("The occurrence-search runtime is unavailable in the worker.");
 
+  const HOT_FRAGMENT_LIMIT = 350000;
+  const STREAM_BATCH_SHARDS = 16;
+
   let projection = null;
+  let streamingState = null;
   let projectionPromise = null;
   let projectionCacheSavePromise = Promise.resolve();
   let identity = null;
@@ -74,13 +79,298 @@
     }
   }
 
+  function fragmentSelectionKey(fragment) {
+    if (!fragment) return "";
+    if (fragment.authority === "cfr") {
+      return fragment.recordKind === "appendix" ? `a:${fragment.recordId}` : `c:${fragment.recordId}`;
+    }
+    return `u:${String(fragment.title || 8).toLowerCase()}:${fragment.section}`;
+  }
+
+  function buildGlobalLookupFromKeys(keysIterable, coreMeta) {
+    const uscIds = new Map();
+    const cfrIds = new Map();
+    for (const key of keysIterable || []) {
+      const str = String(key);
+      if (str.startsWith("u:")) {
+        const first = str.indexOf(":", 2);
+        if (first < 0) continue;
+        const t = str.slice(2, first);
+        const sec = str.slice(first + 1);
+        uscIds.set(`${t}:${sec.toLowerCase()}`, t === "8" ? `8-${sec}` : `usc:${t}:${sec}`);
+      } else if (str.startsWith("c:")) {
+        const first = str.indexOf(":", 2);
+        if (first < 0) continue;
+        const t = str.slice(2, first);
+        const sec = str.slice(first + 1);
+        cfrIds.set(`${t}:${sec.toLowerCase()}`, `${t}:${sec}`);
+      }
+    }
+    const inaLabels = new Map(
+      (coreMeta?.inaCrosswalk || [])
+        .filter(row => !row.isNote && row.inaSection)
+        .map(row => [String(row.uscSection).toLowerCase(), row.inaSection])
+    );
+    return { uscIds, inaLabels, cfrIds };
+  }
+
+  function combineShardProjections(parts, selectedKeysSet, corpusVersion) {
+    const fragments = [];
+    const hierarchyById = new Map();
+    const hierarchyNodes = [];
+
+    for (const part of parts) {
+      for (const node of part.hierarchyNodes || []) {
+        const existing = hierarchyById.get(node.id);
+        if (!existing) {
+          const clone = { ...node, order: hierarchyNodes.length, children: [...(node.children || [])] };
+          hierarchyById.set(clone.id, clone);
+          hierarchyNodes.push(clone);
+        } else {
+          if (!existing.heading && node.heading) existing.heading = node.heading;
+          for (const childId of node.children || []) {
+            if (!existing.children.includes(childId)) existing.children.push(childId);
+          }
+        }
+      }
+      for (const frag of part.fragments || []) {
+        if (selectedKeysSet && !selectedKeysSet.has(fragmentSelectionKey(frag))) continue;
+        const sourceOrder = fragments.length;
+        fragments.push({
+          ...frag,
+          id: `${frag.authority}:${sourceOrder}`,
+          sourceOrder
+        });
+      }
+    }
+
+    // Ensure parent -> children links across merged shards
+    for (const node of hierarchyNodes) {
+      if (node.parentId && hierarchyById.has(node.parentId)) {
+        const parent = hierarchyById.get(node.parentId);
+        if (!parent.children.includes(node.id)) parent.children.push(node.id);
+      }
+    }
+
+    return {
+      schemaVersion: runtime.SCHEMA_VERSION,
+      corpusVersion: String(corpusVersion || ""),
+      hasPrecomputedTimes: true,
+      fragments,
+      hierarchyNodes,
+      hierarchyById,
+      stats: {
+        fragmentCount: fragments.length,
+        hierarchyNodeCount: hierarchyNodes.length
+      }
+    };
+  }
+
+  async function ensureShardProjection(shardId, schemaKey, coreMeta, globalLookup, generation) {
+    if (storage?.loadShardProjection) {
+      const cached = await storage.loadShardProjection(shardId, schemaKey).catch(() => null);
+      if (cached && Array.isArray(cached.fragments) && Array.isArray(cached.hierarchyNodes)) {
+        return cached;
+      }
+    }
+    const rawShard = await storage?.loadCorpusShard?.(shardId, { verifySha256: false });
+    if (generation !== initializationGeneration || !rawShard) return null;
+    const hydrated = rawShard._pack && packing?.hydratePackedCorpus ? packing.hydratePackedCorpus(rawShard) : rawShard;
+    shardsRuntime?.attachShardMetadata?.(hydrated);
+
+    const hasT8 = Boolean(hydrated.title8?.sections?.length);
+    const miniCorpus = {
+      schemaVersion: coreMeta?.schemaVersion || 5,
+      corpusVersion: coreMeta?.corpusVersion || "",
+      _hasShardTimePacking: true,
+      inaHierarchy: hasT8 ? coreMeta?.inaHierarchy : { titles: [], sections: [] },
+      inaCrosswalk: hasT8 ? (coreMeta?.inaCrosswalk || []) : [],
+      title8: hydrated.title8 || { sections: [] },
+      referencedUsc: hydrated.referencedUsc || { titles: [] },
+      cfr: {
+        ...(coreMeta?.cfr ? { titleNames: coreMeta.cfr.titleNames, currentThrough: coreMeta.cfr.currentThrough } : {}),
+        parts: hydrated.cfr?.parts || [],
+        sections: hydrated.cfr?.sections || [],
+        appendices: hydrated.cfr?.appendices || []
+      }
+    };
+    const authorities = [];
+    if (hasT8) authorities.push("ina", "usc");
+    else if (hydrated.referencedUsc?.titles?.length) authorities.push("usc");
+    if (hydrated.cfr?.sections?.length || hydrated.cfr?.appendices?.length) authorities.push("cfr");
+
+    const built = await runtime.buildProjectionAsync(miniCorpus, {
+      authorities: authorities.length ? authorities : ["ina", "usc", "cfr"],
+      referenceLookup: globalLookup,
+      sliceMs: 12,
+      isCancelled: () => generation !== initializationGeneration
+    });
+    if (generation !== initializationGeneration || !built) return null;
+    const payload = {
+      fragments: built.fragments,
+      hierarchyNodes: built.hierarchyNodes
+    };
+    if (storage?.saveShardProjection) {
+      void storage.saveShardProjection(shardId, schemaKey, payload).catch(() => {});
+    }
+    return payload;
+  }
+
+  async function initializeModular(message, generation) {
+    const initStarted = startedAt();
+    const selection = message.modular || await storage?.loadModularSelection?.();
+    if (!selection || !Array.isArray(selection.requiredShardIds)) {
+      throw new Error("Modular corpus selection is unavailable in worker storage.");
+    }
+    const rawCoreMeta = await storage?.loadCorpusShard?.("core-meta", { verifySha256: false });
+    if (!rawCoreMeta) throw new Error("Core corpus metadata shard is missing.");
+    const coreMeta = rawCoreMeta._pack && packing?.hydratePackedCorpus ? packing.hydratePackedCorpus(rawCoreMeta) : rawCoreMeta;
+    const corpusVersion = String(selection.corpusVersion || coreMeta?.corpusVersion || "");
+    const schemaKey = `${runtime.PERSISTED_PROJECTION_SCHEMA_VERSION}:${runtime.SEARCH_ALGORITHM_VERSION}:${corpusVersion}`;
+    const selectedKeysSet = new Set(selection.selectedKeys || []);
+    const globalLookup = buildGlobalLookupFromKeys(selectedKeysSet, coreMeta);
+    const shardIds = selection.requiredShardIds;
+
+    projection = null;
+    streamingState = null;
+    send({ type: "progress", phase: "projection-build", progress: { completed: 0, total: shardIds.length } });
+
+    const hotParts = [];
+    let totalFragments = 0;
+    let switchedToStreaming = false;
+
+    for (let i = 0; i < shardIds.length; i += 1) {
+      if (generation !== initializationGeneration) return null;
+      const part = await ensureShardProjection(shardIds[i], schemaKey, coreMeta, globalLookup, generation);
+      if (generation !== initializationGeneration) return null;
+      if (!part) continue;
+      totalFragments += part.fragments.length;
+      if (!switchedToStreaming && totalFragments <= HOT_FRAGMENT_LIMIT) {
+        hotParts.push(part);
+      } else {
+        switchedToStreaming = true;
+        hotParts.length = 0; // release RAM immediately when exceeding hot threshold
+      }
+      if ((i & 7) === 7 || i === shardIds.length - 1) {
+        send({ type: "progress", phase: "projection-build", progress: { completed: i + 1, total: shardIds.length, fragments: totalFragments } });
+      }
+    }
+
+    if (generation !== initializationGeneration) return null;
+    if (!switchedToStreaming) {
+      const merged = combineShardProjections(hotParts, selectedKeysSet, corpusVersion);
+      projection = merged;
+      streamingState = null;
+      send({ type: "ready", source: "modular-hot", identity, fragments: merged.fragments.length });
+      metric("projection-ready", initStarted, { source: "modular-hot", shards: shardIds.length, fragments: merged.fragments.length });
+      return merged;
+    }
+
+    streamingState = {
+      corpusVersion,
+      schemaKey,
+      shardIds,
+      selectedKeysSet,
+      coreMeta,
+      globalLookup,
+      totalFragments
+    };
+    send({ type: "ready", source: "modular-streaming", identity, fragments: totalFragments });
+    metric("projection-ready", initStarted, { source: "modular-streaming", shards: shardIds.length, fragments: totalFragments });
+    return streamingState;
+  }
+
+  async function runStreamingSearch(stateObj, query, options, isCancelled) {
+    const { shardIds, schemaKey, coreMeta, globalLookup, selectedKeysSet, corpusVersion } = stateObj;
+    const mergedSections = [];
+    const mergedHierarchyMap = new Map();
+    const batchResults = [];
+    let totalOccurrences = 0;
+    let totalGroups = 0;
+    let grouped = false;
+
+    for (let startIdx = 0; startIdx < shardIds.length; startIdx += STREAM_BATCH_SHARDS) {
+      if (isCancelled()) {
+        const err = new Error("The occurrence search was cancelled.");
+        err.name = "AbortError";
+        throw err;
+      }
+      const sliceIds = shardIds.slice(startIdx, startIdx + STREAM_BATCH_SHARDS);
+      const batchParts = [];
+      for (const sid of sliceIds) {
+        const part = await ensureShardProjection(sid, schemaKey, coreMeta, globalLookup, initializationGeneration);
+        if (part) batchParts.push(part);
+      }
+      if (!batchParts.length) continue;
+      const batchProj = combineShardProjections(batchParts, selectedKeysSet, corpusVersion);
+      const res = await scope.INA_SEARCH_QUERY.searchAsync(batchProj, query, { ...options, isCancelled });
+      if (res.totalOccurrences > 0) {
+        totalOccurrences += Number(res.totalOccurrences) || 0;
+        totalGroups += Number(res.totalGroups) || 0;
+        if (res.grouped) grouped = true;
+        mergedSections.push(...(res.sections || []));
+        for (const hNode of res.hierarchy || []) {
+          const prev = mergedHierarchyMap.get(hNode.id);
+          if (!prev) mergedHierarchyMap.set(hNode.id, { ...hNode });
+          else prev.totalOccurrences = (Number(prev.totalOccurrences) || 0) + (Number(hNode.totalOccurrences) || 0);
+        }
+        batchResults.push({
+          totalOccurrences: Number(res.totalOccurrences) || 0,
+          sectionIds: new Set((res.sections || []).map(s => s.id)),
+          groupIds: new Set((res.buckets || []).map(b => b.id)),
+          result: res
+        });
+      }
+    }
+
+    return {
+      sections: mergedSections,
+      hierarchy: [...mergedHierarchyMap.values()],
+      totalOccurrences,
+      totalGroups,
+      grouped,
+      stats: { streamingBatches: Math.ceil(shardIds.length / STREAM_BATCH_SHARDS) },
+      materializeOccurrences(matOpts = {}) {
+        const reqStart = Math.max(0, Number(matOpts.start) || 0);
+        const reqLimit = Math.max(0, Number(matOpts.limit ?? 80) || 80);
+        if (matOpts.sectionId) {
+          const owner = batchResults.find(b => b.sectionIds.has(matOpts.sectionId));
+          return owner ? owner.result.materializeOccurrences(matOpts) : { rows: [], total: 0, start: reqStart, returned: 0 };
+        }
+        if (matOpts.groupId) {
+          const owner = batchResults.find(b => b.groupIds.has(matOpts.groupId));
+          return owner ? owner.result.materializeOccurrences(matOpts) : { rows: [], total: 0, start: reqStart, returned: 0 };
+        }
+        const rows = [];
+        let cursor = 0;
+        for (const b of batchResults) {
+          if (rows.length >= reqLimit) break;
+          if (cursor + b.totalOccurrences <= reqStart) {
+            cursor += b.totalOccurrences;
+            continue;
+          }
+          const localStart = Math.max(0, reqStart - cursor);
+          const needed = reqLimit - rows.length;
+          const sub = b.result.materializeOccurrences({ ...matOpts, start: localStart, limit: needed });
+          rows.push(...(sub.rows || []));
+          cursor += b.totalOccurrences;
+        }
+        return { rows, total: totalOccurrences, start: reqStart, returned: rows.length };
+      }
+    };
+  }
+
   async function initialize(message, generation) {
     const initStarted = startedAt();
     const nextIdentity = runtime.projectionIdentity(null, message.identity || {});
     identity = nextIdentity;
     projection = null;
+    streamingState = null;
     searchResults.clear();
     sessionGenerations.clear();
+    if (message.source === "modular-shards") {
+      return initializeModular(message, generation);
+    }
     send({ type: "progress", phase: "projection-cache" });
     if (storage?.loadSearchIndex) {
       const restoreStarted = startedAt();
@@ -158,14 +448,20 @@
     const sessionId = String(message.sessionId || "default");
     const generation = Number(message.generation) || 0;
     sessionGenerations.set(sessionId, generation);
-    const activeProjection = projection || await projectionPromise;
-    if (!activeProjection) throw new Error("The legal-text search projection is unavailable.");
+    let activeProjection = projection;
+    if (!activeProjection && !streamingState) {
+      await projectionPromise;
+      activeProjection = projection;
+    }
+    if (!activeProjection && !streamingState) throw new Error("The legal-text search projection is unavailable.");
     const options = { ...(message.options || {}) };
     options.sliceMs = 12;
     options.generation = generation;
     options.isCancelled = () => sessionGenerations.get(sessionId) !== generation;
     const searchStarted = startedAt();
-    const result = await scope.INA_SEARCH_QUERY.searchAsync(activeProjection, message.query, options);
+    const result = streamingState
+      ? await runStreamingSearch(streamingState, message.query, options, options.isCancelled)
+      : await scope.INA_SEARCH_QUERY.searchAsync(activeProjection, message.query, options);
     if (sessionGenerations.get(sessionId) !== generation) return;
     const requestId = String(message.requestId);
     searchResults.set(requestId, result);

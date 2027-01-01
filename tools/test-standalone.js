@@ -23,8 +23,10 @@ const { ina101ParentheticalReferenceReview } = require("./ina101-reference-revie
 const { enumerateInlineReferences, summarize: summarizeInlineReferenceInventory } = require("./audit-inline-references");
 const { CHAPTER_DISPOSITIONS, applyStatuteStatusMetadata } = require("./statute-status");
 const { FORMAT: CORPUS_PACKING_FORMAT, packCorpusForDelivery, hydratePackedCorpus } = require("../src/INASearch-Corpus-Packing");
+const timeEngine = require("../src/INASearch-Time");
+const { packTimeMentions } = require("./pack-time-mentions");
 const searchCommandRuntime = require("../src/INASearch-Command");
-const startupRuntimeContext = { URLSearchParams, INA_SEARCH_COMMAND: searchCommandRuntime };
+const startupRuntimeContext = { URLSearchParams, INA_SEARCH_TIME: timeEngine, INA_SEARCH_COMMAND: searchCommandRuntime };
 vm.runInNewContext(fs.readFileSync(require.resolve("../src/INASearch-Startup.js"), "utf8"), startupRuntimeContext);
 const startupRuntime = startupRuntimeContext.INASearchStartup;
 
@@ -80,8 +82,11 @@ function sourceCorpus({ beforeReferencePacking } = {}) {
   applyGeneratedLegalReferences(corpus);
   require("./historical-ina").applyHistoricalReferences(corpus);
   corpus.definitions = buildDefinitionCatalog(corpus, definitions, uscisGlossary);
+  corpus.timeMentionResolutions = JSON.parse(fs.readFileSync(path.join(root, "sources", "legal", "time-mention-resolutions.json"), "utf8"));
+  timeEngine.applyGeneratedTimeMentions(corpus);
   beforeReferencePacking?.(corpus);
   packLegalReferences(corpus);
+  packTimeMentions(corpus);
   return corpus;
 }
 
@@ -166,9 +171,9 @@ function readBuild(fileName) {
 }
 
 const EXPECTED_EXECUTABLE_SCRIPT_IDS = Object.freeze([
-  "inaSearchStorageRuntime", "inaSearchCorpusPackingRuntime", "inaSearchCorpusShardsRuntime", "inaSearchStatuteStatusRuntime", "inaSearchStartupRuntime", "inaSearchBrotliRuntime", "inaSearchInsertionsRuntime", "inaSearchAnnotationsRuntime", "inaSearchCommandRuntime",
+  "inaSearchStorageRuntime", "inaSearchCorpusPackingRuntime", "inaSearchCorpusShardsRuntime", "inaSearchStatuteStatusRuntime", "inaSearchStartupRuntime", "inaSearchBrotliRuntime", "inaSearchInsertionsRuntime", "inaSearchAnnotationsRuntime", "inaSearchTimeRuntime", "inaSearchCorpusCatalogRuntime", "inaSearchCommandRuntime",
   "inaSearchWorkspaceRuntime", "inaSearchUslmRuntime", "inaSearchOccurrenceRuntime", "inaSearchQueryRuntime", "inaSearchEmbeddedReferencesRuntime",
-  "inaSearchLegalReferencesRuntime", "inaSearchCfrHierarchyRuntime", "inaSearchUpdaterRuntime", "", "inaSearchOpeningIndexRuntime", ""
+  "inaSearchLegalReferencesRuntime", "inaSearchCfrHierarchyRuntime", "", "inaSearchOpeningIndexRuntime", ""
 ]);
 
 function executableScriptEntries(html) {
@@ -245,6 +250,8 @@ async function runBootstrap(build, overrides = {}) {
   new vm.Script(runtime("inaSearchCorpusShardsRuntime"), { filename: `${build.fileName}:corpus-shards` }).runInContext(context);
   new vm.Script(runtime("inaSearchBrotliRuntime"), { filename: `${build.fileName}:brotli` }).runInContext(context);
   new vm.Script(runtime("inaSearchStartupRuntime"), { filename: `${build.fileName}:startup` }).runInContext(context);
+  new vm.Script(runtime("inaSearchTimeRuntime"), { filename: `${build.fileName}:time` }).runInContext(context);
+  new vm.Script(runtime("inaSearchCorpusCatalogRuntime"), { filename: `${build.fileName}:corpus-catalog` }).runInContext(context);
   new vm.Script(runtime("inaSearchEmbeddedReferencesRuntime"), { filename: `${build.fileName}:embedded-references` }).runInContext(context);
   new vm.Script(runtime("inaSearchLegalReferencesRuntime"), { filename: `${build.fileName}:legal-references` }).runInContext(context);
   const bootstrap = scriptEntries.find(entry => !entry.id && entry.source.includes("INA_SEARCH_CORPUS_READY"));
@@ -282,7 +289,7 @@ function statuteTestContext(source, context = {}) {
 
 function extractedFunction(source, name, _nextName, context = {}) {
   const functionSource = require("./test-function-source")(source, name);
-  const sandbox = { JSON, String, INA_SEARCH_OCCURRENCE: require("../src/INASearch-Occurrence"), INA_SEARCH_COMMAND: searchCommandRuntime, INASearchCfrHierarchy: require("../src/INASearch-CFR-Hierarchy"), ...statuteTestContext(source, context) };
+  const sandbox = { JSON, String, INA_SEARCH_TIME: timeEngine, INA_SEARCH_OCCURRENCE: require("../src/INASearch-Occurrence"), INA_SEARCH_COMMAND: searchCommandRuntime, INASearchCfrHierarchy: require("../src/INASearch-CFR-Hierarchy"), ...statuteTestContext(source, context) };
   if (context.corpus) {
     sandbox.allUscSections ||= [...(context.corpus.title8?.sections || []), ...(context.corpus.referencedUsc?.titles || []).flatMap(title => title.sections || [])];
     sandbox.uscSectionById ||= new Map(sandbox.allUscSections.map(section => [section.id, section]));
@@ -292,7 +299,7 @@ function extractedFunction(source, name, _nextName, context = {}) {
     sandbox.uscToIna = new Map();
     for (const row of context.corpus?.inaCrosswalk || []) if (row.uscSection && !sandbox.uscToIna.has(sandbox.normCitationPart(row.uscSection))) sandbox.uscToIna.set(sandbox.normCitationPart(row.uscSection), row);
   }
-  if (context.globalThis) sandbox.globalThis = { INA_SEARCH_OCCURRENCE: require("../src/INASearch-Occurrence"), INASearchStatuteStatus: statuteStatusRules, INA_SEARCH_COMMAND: searchCommandRuntime, ...context.globalThis };
+  if (context.globalThis) sandbox.globalThis = { INA_SEARCH_TIME: timeEngine, INA_SEARCH_OCCURRENCE: require("../src/INASearch-Occurrence"), INASearchStatuteStatus: statuteStatusRules, INA_SEARCH_COMMAND: searchCommandRuntime, ...context.globalThis };
   const dependencies = ["uscSection", "uscMapping", "uscBase", "canonicalPath", "cfrWrittenInaCitation", ...(name === "parseCitation" ? ["parseUscCitation"] : [])].filter(helper => helper !== name && !sandbox[helper]);
   const declarations = dependencies.map(helper => require("./test-function-source")(source, helper)).join("\n");
   return vm.runInNewContext(`${declarations}\n(${functionSource})`, sandbox);
@@ -551,17 +558,20 @@ async function main() {
     ["test-ina-display.js", "PASS reviewed historical locators"],
     ["test-search-reference-display.js", "PASS search reference refresh"],
     ["test-occurrence-search.js", "Occurrence search tests passed."],
+    ["test-time-search.js", "Time-period & fixed-date search tests passed."],
+    ["test-time-source-guards.js", "Time-mention source-guard, packing round-trip, and CFR updater parity tests passed."],
     ["test-viewer-overhaul.js", "Viewer overhaul tests passed."],
     ["test-accessible-controls.js", "# fail 0"],
-    ["test-cfr-update-status.js", "# fail 0"],
-    ["test-cfr-updater.js", "# fail 0"],
     ["test-cfr-xml.js", "# fail 0"],
     ["test-cfr-reconciled-fixtures.js", "PASS CFR captured-source reconciliation"],
     ["test-full-reset.js", "# fail 0"],
     ["test-reader-display-options.js", "PASS reader display options"],
     ["test-footnote-layout.js", "Footnote layout, structural bindings, and reference visibility checks passed."],
     ["test-statute-notes.js", "Statute note navigation checks passed."],
-    ["test-navigation-title-case.js", "Navigation title-case tests passed."]
+    ["test-navigation-title-case.js", "Navigation title-case tests passed."],
+    ["test-corpus-catalog.js", "PASS test-corpus-catalog"],
+    ["test-corpus-shards-v2.js", "PASS test-corpus-shards-v2"],
+    ["test-contact-report.js", "PASS test-contact-report"]
   ]) {
     const verification = spawnSync(process.execPath, [path.join(root, "tools", fileName)], { cwd: root, encoding: "utf8" });
     assert.strictEqual(verification.status, 0, verification.stderr || verification.stdout || `${fileName} failed.`);
@@ -666,9 +676,15 @@ async function main() {
   assert.strictEqual(blankProfile.preferences.mainNavigatorCollapsed, false, "The main navigator starts expanded.");
   assert.strictEqual(blankProfile.preferences.showCfrChapterSubchapterInSearchHierarchy, false, "Blank profiles must omit CFR chapters and subchapters from search-result hierarchies by default.");
   assert.strictEqual(blankProfile.preferences.highlightDefinedTerms, false, "Blank profiles must disable experimental defined-term highlighting by default.");
-  assert.strictEqual(blankProfile.preferences.automaticCfrUpdates, false, "Blank profiles must keep automatic CFR updates off by default.");
+  assert.strictEqual(Object.hasOwn(blankProfile.preferences, "automaticCfrUpdates"), false, "Blank profiles must not retain the retired automaticCfrUpdates preference.");
   assert.strictEqual(blankProfile.preferences.backupReminder, "weekly", "Blank profiles must enable weekly filesystem-backup reminders by default.");
   assert.strictEqual(blankProfile.preferences.defaultStartupQuery, "", "Blank profiles must open without a startup citation by default.");
+  assert.strictEqual(blankProfile.preferences.prioritizeInaAnd8Cfr, true, "Blank profiles must prioritize INA and 8CFR in the Table of Contents by default.");
+  assert.deepStrictEqual(blankProfile.preferences.corpusRules, ["8usc", "8cfr", "refs:ina", "ptar:8usc"], "Blank profiles must start with the four default corpus rules in order.");
+  assert.strictEqual(blankProfile.preferences.reportContact, "", "Blank profiles must start with an empty report contact.");
+  const hostedHtml = fs.readFileSync(path.join(root, "cloudflare-pages", "index.html"), "utf8");
+  assert(Buffer.byteLength(hostedHtml) < 2_500_000, "Hosted Cloudflare Pages app shell must remain lean without the embedded Base64 corpus.");
+  assert(hostedHtml.includes('"deliveryMode":"modular-brotli"'), "Hosted Cloudflare Pages app shell must advertise modular-brotli delivery.");
   assert.strictEqual(fs.existsSync(path.join(root, "INASearch-no-USC.html")), false, "The retired no-USC build still exists.");
   assert.strictEqual(fs.existsSync(path.join(root, "INASearch-AU.html")), false, "The retired all-unlocked build still exists.");
   assert.strictEqual(fs.existsSync(path.join(root, "INASearch-AU-Uncompressed.html")), false, "The retired all-unlocked uncompressed build still exists.");
@@ -711,7 +727,7 @@ async function main() {
   };
   assert.deepStrictEqual(plain(await storageContext.INASearchStorage.decodeCorpusRecord(cachedFixtureRecord)), cachedFixtureCorpus, "A valid uncompressed IndexedDB corpus record did not round-trip.");
   await assert.rejects(() => storageContext.INASearchStorage.decodeCorpusRecord({ ...cachedFixtureRecord, sha256: "0".repeat(64) }), /integrity check/, "A corrupted IndexedDB corpus record passed its SHA-256 check.");
-  assert.strictEqual(storageContext.INASearchStorage.DB_VERSION, 5, "Browser storage was not upgraded for persistent search indexes.");
+  assert.strictEqual(storageContext.INASearchStorage.DB_VERSION, 6, "Browser storage was not upgraded for modular corpus shards and persistent search indexes.");
   const cachedFixtureVault = { format: "INASearchData", schemaVersion: 1, vaultId: "vault-fixture-1234", revision: 3, updatedAt: "2026-08-25T00:00:00.000Z", application: "INASearch", profile: blankProfile };
   const cachedProfileBytes = new TextEncoder().encode(JSON.stringify(cachedFixtureVault));
   const cachedProfileRecord = {
@@ -732,7 +748,7 @@ async function main() {
   assert.deepStrictEqual(plain(stagedProfileRecord.fileSyncState), { status: "current" }, "A browser-profile record lost its filesystem synchronization state.");
   assert.deepStrictEqual(plain(await storageContext.INASearchStorage.decodeProfileRecord(stagedProfileRecord)), cachedFixtureVault, "A staged browser profile did not verify before activation.");
   const storageRuntimeSource = scriptBody(full.html, "inaSearchStorageRuntime");
-  for (const store of ["handles", "corpus", "metadata", "sources", "profiles", "search-indexes"]) assert(storageRuntimeSource.includes(`"${store}"`), `The IndexedDB v5 migration is missing the ${store} store.`);
+  for (const store of ["handles", "corpus", "metadata", "sources", "profiles", "search-indexes", "corpus-catalog", "corpus-shards", "shard-projections", "pending-reports"]) assert(storageRuntimeSource.includes(`"${store}"`), `The IndexedDB v6 migration is missing the ${store} store.`);
   for (const method of ["loadStartupSnapshot", "loadSearchIndex", "saveSearchIndex", "removeStaleSearchIndexes"]) assert.strictEqual(typeof storageContext.INASearchStorage[method], "function", `Browser storage does not expose ${method}.`);
   assert.deepStrictEqual(plain(await storageContext.INASearchStorage.loadStartupSnapshot()), { available: false, corpus: null, profile: null, metadata: {}, errors: {} }, "Startup did not degrade cleanly when IndexedDB was unavailable.");
   await assert.rejects(() => storageContext.INASearchStorage.saveSearchIndex({ key: "fixture", recordSchemaVersion: 1, payload: { fragments: [], hierarchyNodes: [], citationSources: [] } }), /unavailable/, "An unavailable IndexedDB search-index write was reported as successful.");
@@ -755,7 +771,7 @@ async function main() {
   assert(!/id="tutorialMenuButton"/.test(full.html), "The retired top-bar tutorial launcher remains.");
   assert(/id="definedTermHighlightingToggle"/.test(full.html), "The defined-term highlighting setting is missing.");
   assert(full.html.includes("national or international acclaim") && full.html.includes("it is an adjective there"), "The defined-term warning does not explain the risk of a misleading match.");
-  assert(/id="automaticCfrUpdatesToggle"[^>]*type="checkbox"[^>]*role="switch"/.test(full.html), "The automatic CFR update setting is missing.");
+  assert(!/id="automaticCfrUpdatesToggle"/.test(full.html), "The retired automatic CFR update toggle remains in Settings.");
   assert(/id="automaticStatutoryNavigationSystemToggle"[^>]*type="checkbox"[^>]*role="switch"/.test(full.html), "The automatic INA/U.S.C. hierarchy setting is missing.");
   assert(/for="automaticStatutoryNavigationSystemToggle">\s*<span>[\s\S]*?<small>Off by default\. Keep the view you choose with the INA\/U\.S\.C\. button\. Turn this on to switch views automatically when you type an INA or U\.S\.C\. citation\.<\/small>/.test(full.html), "The automatic statute-hierarchy setting must explain its opt-in default and preserve the chosen view.");
   assert(!/id="navigationUpdatesSearchToggle"/.test(full.html), "The retired navigation-to-search synchronization setting remains visible.");
@@ -765,8 +781,6 @@ async function main() {
   assert(/id="animatedCitationJumpsToggle"[^>]*type="checkbox"[^>]*role="switch"/.test(full.html), "The animated citation-jump setting is missing.");
   assert(full.html.includes("Turn this off to move instantly to a requested citation without scrolling or sliding through the page."), "The citation-jump setting does not explain its immediate mode.");
   assert(/id="statuteSectionDisplaySelect"[\s\S]{0,500}<option value="hierarchy">Follow hierarchy button<\/option>[\s\S]{0,300}<option value="usc">U\.S\.C\.<\/option>[\s\S]{0,200}<option value="ina">INA<\/option>[\s\S]{0,200}<option value="both">Both<\/option>/.test(full.html), "The statute Section-display setting is missing one or more modes.");
-  assert(/class="settings-info-button"[^>]*aria-describedby="automaticCfrUpdatesHelp"/.test(full.html), "The automatic CFR update setting is missing its compact information control.");
-  assert(full.html.includes("Off by default") && full.html.includes("Turn this on") && full.html.includes("INASearch makes no network requests"), "The automatic CFR update information does not explain its opt-in, local-only default.");
   assert(!/id="tutorialHubModal"|id="tutorialStartPrompt"|class="tutorial-module-card"/.test(full.html), "A legacy tutorial hub or prompt remains in the application.");
   assert(!/\bsessionStorage\b/.test(full.html), "Tutorial progress must not rely on hidden session storage.");
   const localStorageCalls = [...full.html.matchAll(/localStorage\.(?:getItem|setItem)\([^)]*\)/g)].map(match => match[0]);
@@ -1095,7 +1109,7 @@ async function main() {
   // lists add 194 references after the owner/token-boundary audit.
   assert.strictEqual(hydratedSource.legalReferenceMetadata.generatedReferences, 50482, "Unexpected deterministic legal-reference total with historical and referenced USC sections.");
   assert.strictEqual(hydratedSource.legalReferenceMetadata.embeddedCandidates, 22265, "Unexpected embedded-reference candidate total with historical and referenced USC sections.");
-  assert.strictEqual(hydratedSource.legalReferenceMetadata.embeddedResolvedReferences, 20103, "Unexpected inferred-reference evidence total with historical and referenced USC sections.");
+  assert.strictEqual(hydratedSource.legalReferenceMetadata.embeddedResolvedReferences, 20101, "Unexpected inferred-reference evidence total with historical and referenced USC sections.");
   assert.strictEqual(hydratedSource.legalReferenceMetadata.embeddedIssues, 662, "Unexpected unresolved/ambiguous embedded-reference total with historical and referenced USC sections.");
   assert(hydratedSource.legalReferenceMetadata.suppressedSelfReferences > 8_000, "The build did not audit and suppress the corpus-wide self-reference set.");
   assert(!hydratedSource.legalReferenceMetadata.rules.includes("context-this-unit"), "The bare self-referential unit rule remains advertised as navigable.");
@@ -1163,7 +1177,7 @@ async function main() {
   ], "The exact reviewed ancestor corrections or their source-bound notices changed.");
   const sharedLegalContext = legalReferenceContext(hydratedSource);
   assert.deepStrictEqual(validateLegalReferencePolicy(hydratedSource), { schemaVersion: 1, scopes: 10, reviewedAt: "2026-08-21" }, "The reviewed semantic legal-reference policy did not validate against exact CFR source text.");
-  assert.deepStrictEqual(validateEmbeddedReferenceExceptions(hydratedSource.legalReferenceExceptions), { schemaVersion: 1, resolverVersion: "embedded-v1", exceptions: 456, reviewedAt: "2026-10-26" }, "The embedded-reference exception manifest did not validate.");
+  assert.deepStrictEqual(validateEmbeddedReferenceExceptions(hydratedSource.legalReferenceExceptions), { schemaVersion: 1, resolverVersion: "embedded-v1", exceptions: 469, reviewedAt: "2026-10-26" }, "The embedded-reference exception manifest did not validate.");
   const tamperedPolicyCorpus = JSON.parse(JSON.stringify(hydratedSource));
   tamperedPolicyCorpus.legalReferencePolicy.scopes[0].basis.excerpt += " altered";
   assert.throws(() => validateLegalReferencePolicy(tamperedPolicyCorpus), /not exact source text/, "A stale semantic-policy excerpt was accepted.");
@@ -1914,7 +1928,7 @@ async function main() {
   }
   // Former and otherwise unverified INA locators remain plain text; the full
   // frozen field inventory confirms seven additional non-actionable references.
-  assert.strictEqual(intentionallyUnlinkedHistoricalReferences.length, 1436, "The exact reviewed plain-text reference inventory changed.");
+  assert.strictEqual(intentionallyUnlinkedHistoricalReferences.length, 1444, "The exact reviewed plain-text reference inventory changed.");
   assert(intentionallyUnlinkedHistoricalReferences.every(reference => reference.citationNote), "Every historical, malformed or otherwise unverified target must disclose why it remains unlinked.");
   assert(!hydratedSource.legalReferenceMetadata.rules.includes("context-cfr-the-act"), "Build metadata still advertises the removed bare-Act rule.");
   assert.strictEqual(full.corpus.definitions.entries.length, 506, "Unexpected definition record count.");
@@ -2087,7 +2101,7 @@ async function main() {
     assert.strictEqual(scripts.length, EXPECTED_EXECUTABLE_SCRIPT_IDS.length);
     scripts.forEach((source, index) => new vm.Script(source, { filename: `${build.fileName}:script-${index + 1}` }));
     assert(!/<script[^>]+src=/i.test(build.html), `${build.fileName}: external script detected.`);
-    assert(build.html.includes('const ECFR_ORIGIN = "https://www.ecfr.gov";'), `${build.fileName}: direct eCFR updater missing.`);
+    assert(!build.html.includes('const ECFR_ORIGIN = "https://www.ecfr.gov";') && build.html.includes("checkForCorpusPayloadUpdates"), `${build.fileName}: modular payload updater missing or retired eCFR updater retained.`);
     assert(!/fetch\s*\([^)]*(?:github|inasearch)/i.test(build.html), `${build.fileName}: updater references a non-authoritative distribution source.`);
     const started = performance.now();
     const loaded = await runBootstrap(build);
@@ -2147,66 +2161,6 @@ async function main() {
       assert.strictEqual(sha256(ordinaryGzip.stdout), build.manifest.uncompressedSha256);
     }
   }
-
-  const updaterTimers = [];
-  const updaterStatuses = [];
-  let updaterFetchCalls = 0, lastUpdaterSignal = null;
-  const updaterStorage = {
-    loadActiveCorpus: async () => null,
-    getMetadata: async () => null,
-    setMetadata: async () => null,
-    ensureActiveCorpus: async () => null
-  };
-  const updaterContext = {
-    globalThis: null,
-    AbortController,
-    Blob,
-    TextEncoder,
-    URL,
-    URLSearchParams,
-    performance: { now: () => 0 },
-    navigator: {},
-    structuredClone,
-    setTimeout(callback, delay) { const timer = { callback, delay, cancelled: false }; updaterTimers.push(timer); return timer; },
-    clearTimeout(timer) { if (timer) timer.cancelled = true; },
-    fetch(_url, options) {
-      updaterFetchCalls += 1;
-      lastUpdaterSignal = options.signal;
-      return new Promise((_resolve, reject) => options.signal.addEventListener("abort", () => {
-        const error = new Error("aborted");
-        error.name = "AbortError";
-        reject(error);
-      }, { once: true }));
-    },
-    INASearchCfrHierarchy: require("../src/INASearch-CFR-Hierarchy"),
-    INASearchStorage: updaterStorage
-  };
-  updaterContext.globalThis = updaterContext;
-  vm.createContext(updaterContext);
-  const updaterRuntimeSource = scriptBody(full.html, "inaSearchUpdaterRuntime");
-  assert(updaterRuntimeSource.indexOf("applyCfrReferences(updated, plan.changedParts)") < updaterRuntimeSource.indexOf("activateCorpus(updated, { reason: \"ecfr-incremental-update\""), "The updater can activate changed CFR text before regenerating inline legal references.");
-  assert(!updaterRuntimeSource.includes("/api/renderer/v1/content/enhanced/") && updaterRuntimeSource.includes("createCfrXmlParagraphResolver") && updaterRuntimeSource.includes("class ParagraphOracle"), "Browser updates must derive structure from the CORS-enabled official XML API.");
-  assert(!updaterRuntimeSource.includes("function markerLevel") && !updaterRuntimeSource.includes("function paragraphUnits"), "The updater still guesses CFR hierarchy from ambiguous marker styles.");
-  assert(updaterRuntimeSource.includes("oracle.finish()") && updaterRuntimeSource.includes("source.unresolvedCount") && updaterRuntimeSource.includes("structureXmlVerified: true"), "The updater does not fail closed on incomplete or ambiguous XML structure.");
-  new vm.Script(updaterRuntimeSource, { filename: "inaSearchUpdaterRuntime" }).runInContext(updaterContext);
-  const updaterFixtureCorpus = { schemaVersion: 5, corpusVersion: "fixture", inaHierarchy: { schemaVersion: 1, titles: [], sections: [] }, cfr: { parts: [], sections: [], appendices: [], currentThrough: {} } };
-  let updaterEnabled = false;
-  let stopUpdater = updaterContext.INASearchUpdater.start(updaterFixtureCorpus, { enabled: () => updaterEnabled, startDelayMs: 0, onStatus: status => updaterStatuses.push(plain(status)) });
-  await updaterTimers.shift().callback();
-  assert.strictEqual(updaterFetchCalls, 0, "Local-only startup made an eCFR request.");
-  stopUpdater();
-
-  updaterEnabled = true;
-  stopUpdater = updaterContext.INASearchUpdater.start(updaterFixtureCorpus, { enabled: () => updaterEnabled, startDelayMs: 0, onStatus: status => updaterStatuses.push(plain(status)) });
-  const activeRun = updaterTimers.shift().callback();
-  for (let attempt = 0; attempt < 10 && updaterFetchCalls === 0; attempt += 1) await Promise.resolve();
-  assert.strictEqual(updaterFetchCalls, 1, "The enabled updater did not begin its eCFR check.");
-  updaterEnabled = false;
-  stopUpdater();
-  await activeRun;
-  assert.strictEqual(lastUpdaterSignal.aborted, true, "Turning automatic updates off did not abort the active HTTP request.");
-  assert.strictEqual(updaterStatuses.at(-1)?.state, "disabled", "Cancelling an active update did not report local-only mode.");
-  assert.strictEqual(updaterStatuses.at(-1)?.networkActivity, false, "The disabled updater status does not promise zero automatic network activity.");
 
   const fullPayload = payloadBlock(full.html);
   const uncompressedPayload = corpusPayloadText(uncompressed.html);
@@ -2318,7 +2272,7 @@ async function main() {
   assert(fallbackSource.includes('suggestedName: "INASearch_Data.json"'));
   assert(fallbackSource.includes('format: "INASearchData"'));
   assert(fallbackSource.includes("Allow on every visit") && fallbackSource.includes("requestPersistentStorage"), "The vault reconnection flow does not explain persistent file permission or request persistent browser storage.");
-  assert(full.html.includes('Date.parse(result?.nextCheckAfter || "")') && full.html.includes("scheduledAt - Date.now()"), "A long-running copy does not schedule its next eCFR check from the cached authority deadline.");
+  assert(full.html.includes("PAYLOAD_UPDATE_CHECK_INTERVAL_MS") && full.html.includes("checkForCorpusPayloadUpdates"), "A long-running modular copy does not schedule periodic Brotli payload update checks.");
   assert(!fallbackSource.includes("showDirectoryPicker("), "Saving must not request access to a parent directory.");
   assert(fallbackSource.includes('id="savingMenuModal"'));
   assert(fallbackSource.includes("loadActiveProfile") && fallbackSource.includes("cachedProfileLoad"), "Startup does not attempt to restore the browser-saved profile.");
@@ -2339,7 +2293,7 @@ async function main() {
   assert(fallbackSource.includes('on(els.themeCycleButton, "click", cycleThemePreference)') && fallbackSource.includes("profile.preferences.theme = next;\n      markProfileChanged();"), "The cycling theme button does not flow through profile autosave.");
   assert(fallbackSource.includes('const nextTheme = { light: "dark", dark: "system", system: "light" }[theme];') && fallbackSource.includes('const labels = { light: "Day", dark: "Night", system: "System" };'), "The top-bar theme button does not advertise the Day → Night → System cycle.");
   assert(fallbackSource.includes('SYSTEM_THEME_MEDIA?.addEventListener?.("change", syncThemeControls)') && fallbackSource.includes('effectiveThemePreference(theme)'), "Theme controls do not respond to the current or live system theme.");
-  assert(fallbackSource.includes('els.saveStatus.hidden = !showDetailedStatus && els.saveStatus.dataset.statusKind !== "bad";') && fallbackSource.includes('els.corpusStatus.hidden = profile.preferences.showDetailedStatus !== true && kind !== "bad";') && fallbackSource.includes('els.topThemeControls.hidden = profile.preferences.hideTopThemeControls === true;'), "Routine status must respect the visibility preference while red errors remain visible.");
+  assert(fallbackSource.includes('els.saveStatus.hidden = !showDetailedStatus && els.saveStatus.dataset.statusKind !== "bad";') && fallbackSource.includes('els.topThemeControls.hidden = profile.preferences.hideTopThemeControls === true;'), "Routine status must respect the visibility preference while red errors remain visible.");
   assert(fallbackSource.includes(':root[data-theme="dark"]') && fallbackSource.includes(':root:not([data-theme="light"]):not([data-theme="dark"])'), "Manual and system dark-theme selectors are incomplete.");
   for (const token of ["--blue: #005288", "--canvas: #f5f7f9", "--ink: #1b1b1b", "--muted: #565c65", "--line: #dfe1e2", "--topbar: #005288"]) {
     assert(fallbackSource.includes(token), `The USCIS-inspired day palette is missing ${token}.`);
@@ -2432,7 +2386,7 @@ async function main() {
     profile: resetProfile,
     referenceInsertionSessionRecords: () => resetInsertionRecords,
     structuredCloneSafe: value => JSON.parse(JSON.stringify(value)),
-    defaultProfile: () => ({ preferences: { theme: "light", statutoryNavigationSystem: "usc", persistInlineReferenceInsertions: false, automaticCfrUpdates: false } }),
+    defaultProfile: () => ({ preferences: { theme: "light", statutoryNavigationSystem: "usc", persistInlineReferenceInsertions: false } }),
     referenceInsertionPersistenceRoot: (_enabled, records) => ({ schemaVersion: 1, records: [...records] }),
     $$: () => [],
     applyThemePreference: () => {},
@@ -2899,38 +2853,34 @@ async function main() {
   const corpusStatusClasses = new Map();
   const corpusStatusElement = {
     hidden: false, disabled: false, innerHTML: "", title: "", attributes: {},
-    classList: { remove(name) { corpusStatusClasses.set(name, false); }, toggle(name, enabled) { corpusStatusClasses.set(name, enabled); } },
+    classList: {
+      add(name) { corpusStatusClasses.set(name, true); },
+      remove(name) { corpusStatusClasses.set(name, false); },
+      toggle(name, enabled) { corpusStatusClasses.set(name, enabled); }
+    },
     setAttribute(name, value) { this.attributes[name] = value; },
     removeAttribute(name) { delete this.attributes[name]; if (name === "title") this.title = ""; }
   };
-  const updateCorpusStatus = extractedFunction(fallbackSource, "updateCorpusStatus", "disabledCorpusMaintenanceStatus", {
+  const updateCorpusStatus = extractedFunction(fallbackSource, "updateCorpusStatus", "const PAYLOAD_UPDATE_CHECK_INTERVAL_MS", {
     corpus: { corpusVersion: "2026.08.02-7", capturedAt: "2026-07-30", verifiedAt: "2026-07-31" },
     els: { corpusStatus: corpusStatusElement },
-    profile: { preferences: { showDetailedStatus: true } },
     loadErrors: {},
-    renderCorpusUpdateDetails: () => {},
     window: {},
     escapeHtml: value => String(value ?? "")
   });
   updateCorpusStatus();
   assert.strictEqual(corpusStatusElement.hidden, true, "A successful corpus load still occupies the top bar with a routine status.");
-  updateCorpusStatus({ state: "updated", reloadRequired: true, changedParts: ["5:1", "5:2", "8:1", "8:2", "8:3"], message: "5 CFR parts updated directly from eCFR. Reload to use the verified local copy.", metrics: { elapsedMs: 12400 } });
-  assert.strictEqual(corpusStatusElement.hidden, false, "A ready CFR update is hidden from the top bar.");
-  assert.strictEqual(corpusStatusElement.disabled, false, "The ready CFR update action is not clickable.");
-  assert.strictEqual(corpusStatusClasses.get("update-ready"), true, "The ready CFR update action lacks its actionable styling.");
-  assert(corpusStatusElement.innerHTML.includes("↻") && corpusStatusElement.innerHTML.includes("Reload 5 CFR parts"), "The ready CFR update action does not show an explicit refresh icon and count.");
-  assert(corpusStatusElement.attributes["aria-label"].includes("Activate to reload now") && corpusStatusElement.title.includes("Click to reload now"), "The ready CFR update action does not state what clicking it will do.");
-  const hiddenCorpusStatusProfile = { preferences: { showDetailedStatus: false } };
-  const updateHiddenCorpusStatus = extractedFunction(fallbackSource, "updateCorpusStatus", "disabledCorpusMaintenanceStatus", {
-    corpus: { corpusVersion: "2026.08.02-7" }, els: { corpusStatus: corpusStatusElement }, profile: hiddenCorpusStatusProfile, loadErrors: {}, renderCorpusUpdateDetails: () => {}, window: {}, escapeHtml: value => String(value ?? "")
-  });
-  updateHiddenCorpusStatus({ state: "disabled", message: "Updates off" });
-  assert.strictEqual(corpusStatusElement.hidden, true, "Disabling detailed status did not hide a non-routine update status.");
+  updateCorpusStatus({ state: "updated", reloadRequired: true, updatedShardCount: 3, message: "Updated corpus payloads (2026.09.01-1) are downloaded and ready." });
+  assert.strictEqual(corpusStatusElement.hidden, false, "A ready corpus payload update is hidden from the top bar.");
+  assert.strictEqual(corpusStatusElement.disabled, false, "The ready corpus payload update action is not clickable.");
+  assert.strictEqual(corpusStatusClasses.get("update-ready"), true, "The ready corpus payload update action lacks its actionable styling.");
+  assert(corpusStatusElement.innerHTML.includes("↻") && corpusStatusElement.innerHTML.includes("Reload updated corpus (3 bundles)"), "The ready corpus payload update action does not show an explicit refresh icon and bundle count.");
+  assert(corpusStatusElement.attributes["aria-label"].includes("Activate to reload now") && corpusStatusElement.title.includes("Click to reload now"), "The ready corpus payload update action does not state what clicking it will do.");
   assert(!fallbackSource.includes("Direct eCFR update ready:"), "The ready-to-reload notice remains buried and duplicated on the About page.");
   let corpusReloads = 0;
   const reloadState = { profileChanged: false, fileConnected: false };
   const reloadWindow = { INA_SEARCH_UPDATE_STATUS: { state: "updated" } };
-  const reloadUpdatedCorpus = extractedFunction(fallbackSource, "reloadUpdatedCorpus", "updateCorpusStatus", {
+  const reloadUpdatedCorpus = extractedFunction(fallbackSource, "reloadUpdatedCorpus", "handleCorpusStatusClick", {
     window: reloadWindow,
     state: reloadState,
     confirm: () => true,
@@ -4695,7 +4645,15 @@ async function main() {
   const legalReferenceSourceDiscrepancy = extractedFunction(fallbackSource, "legalReferenceSourceDiscrepancy", "legalReferenceHtml", { Number, String });
   const legalReferenceHtml = extractedFunction(fallbackSource, "legalReferenceHtml", "legalReferenceContextForElement", { sectionMap: new Map(hydratedSource.title8.sections.map(section => [statutoryNormPart(section.section), section])), normCitationPart: statutoryNormPart, profile: citationPreferenceProfile, statutoryLinksUseIna, escapeHtml: escapeStatutoryHtml, legalReferenceCitation, statutoryReferenceCrosswalk, statutoryLinkInaCitation, statutoryHierarchyInaPresentation, legalReferenceSourceDiscrepancy, legalReferenceDisposition: () => ({ status: "current", section: null, transferTarget: null }), transferTargetUrl: () => "", transferTargetLabel: () => "", legalReferenceInsertionRecord: () => null, legalReferenceSourceAttributes: () => "", canonicalPath: statutoryCanonicalPath, normCitationPart: statutoryNormPart, JSON, String });
   for (const reference of intentionallyUnlinkedHistoricalReferences) {
-    assert.strictEqual(legalReferenceHtml(reference), escapeStatutoryHtml(reference.text), "An unresolved historical citation must render as plain text, without a link to a different edition.");
+    const renderedUnresolved = legalReferenceHtml(reference);
+    assert(
+      renderedUnresolved.startsWith("<span ") &&
+      renderedUnresolved.includes("reference-unavailable") &&
+      renderedUnresolved.includes('data-reference-resolution="unresolved"') &&
+      !renderedUnresolved.includes("<a ") &&
+      !renderedUnresolved.includes("href="),
+      "A disclosed unresolved historical citation must render as an interactive popover trigger without a link to a different edition."
+    );
   }
   const completeUscToIna = new Map(hydratedSource.inaCrosswalk.map(row => [statutoryNormPart(row.uscSection), row]));
   const completeInaMap = new Map(hydratedSource.inaCrosswalk.map(row => [statutoryNormPart(row.inaSection), row]));
@@ -5561,7 +5519,7 @@ async function main() {
   const automaticHierarchyCalls = [];
   const automaticHierarchyState = { navigationQueryInProgress: false };
   const automaticHierarchyProfile = { preferences: { automaticStatutoryNavigationSystem: true } };
-  const applyAutomaticStatuteHierarchyAuthority = extractedFunction(fallbackSource, "applyAutomaticStatuteHierarchyAuthority", "automaticCfrUpdatesEnabled", {
+  const applyAutomaticStatuteHierarchyAuthority = extractedFunction(fallbackSource, "applyAutomaticStatuteHierarchyAuthority", "setDefaultStartupQuery", {
     state: automaticHierarchyState,
     profile: automaticHierarchyProfile,
     setStatuteHierarchyAuthority: (authority, persist) => { automaticHierarchyCalls.push({ authority, persist }); return true; }
@@ -5573,11 +5531,6 @@ async function main() {
   automaticHierarchyProfile.preferences.automaticStatutoryNavigationSystem = true;
   automaticHierarchyState.navigationQueryInProgress = true;
   assert.strictEqual(applyAutomaticStatuteHierarchyAuthority({ type: "usc" }), false, "A navigation-generated query is incorrectly treated as a citation typed by the user.");
-  const automaticCfrProfile = { preferences: {} };
-  const automaticCfrUpdatesEnabled = extractedFunction(fallbackSource, "automaticCfrUpdatesEnabled", "setAutomaticCfrUpdates", { profile: automaticCfrProfile });
-  assert.strictEqual(automaticCfrUpdatesEnabled(), false, "A profile without an explicit CFR-update opt-in enables network maintenance.");
-  automaticCfrProfile.preferences.automaticCfrUpdates = true;
-  assert.strictEqual(automaticCfrUpdatesEnabled(), true, "An explicit CFR-update opt-in was ignored.");
   assert(fallbackSource.includes("data-hierarchy-expand") && fallbackSource.includes("data-hierarchy-expand-all") && fallbackSource.includes("data-hierarchy-collapse-all"), "Hierarchy pages lack distinct row expansion and page-level expansion controls.");
   assert(fallbackSource.includes("hierarchyExpandableNodeIds(rowIds)"), "The Expand All control does not recursively include descendant menus.");
   assert(/\.workspace\.authority-browse \.result-list\s*\{[^}]*max-height:\s*none;[^}]*overflow:\s*visible/.test(fallbackSource), "Authority indexes still use a nested scroll pane.");
@@ -5815,8 +5768,11 @@ async function main() {
   // section 1161 and “such chapter” in section 1551's reorganization note.
   // CFR detection adds the 34.2 link and makes the formerly unresolved
   // 655.202(b)(6) citation in former section 1186 navigable.
-  // The 1357 amendment note's nonexistent Public Law section 726 stays plain text.
-  assert.deepStrictEqual({ operative: statutoryFormattingAudit.citationLinks, total: statutoryFormattingAudit.citationLinks + ancillaryCitationLinks }, { operative: 6439, total: 32262 }, "Unexpected generated-link inventory in the expanded statutory corpus.");
+  // Disclosed unresolved historical/unverified citations (including the 1357
+  // amendment note's nonexistent Public Law section 726) render explanatory
+  // .reference-unavailable popover triggers without a destination URL, and
+  // pre-IIRIRA INA 242 citations resolve to the 1995 U.S. Code archive.
+  assert.deepStrictEqual({ operative: statutoryFormattingAudit.citationLinks, total: statutoryFormattingAudit.citationLinks + ancillaryCitationLinks }, { operative: 7080, total: 33169 }, "Unexpected generated-link inventory in the expanded statutory corpus.");
 
   const migration = profileMigrationFunctions(fallbackSource);
   const legacyNavigationPreferences = { ...blankProfile.preferences };
@@ -5937,7 +5893,7 @@ async function main() {
     ...blankProfile,
     notes: [{ id: "current-note", text: "Keep exact text: }; </script> & café 🚀. INA 212(a)(2).", associations: [association], textReferences: { parserVersion: 2, textHash: "fixture", spans: [] }, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" }],
     highlights: [{ id: "current-highlight", color: "pink", segments: [{ id: "segment", association, anchor: { exact: "Keep", start: 0, end: 4 } }], createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" }],
-    preferences: { ...blankProfile.preferences, automaticCfrUpdates: true, persistInlineReferenceInsertions: true, defaultStartupQuery: "in:highlights president" },
+    preferences: { ...blankProfile.preferences, persistInlineReferenceInsertions: true, defaultStartupQuery: "in:highlights president" },
     tutorialProgress: { modules: { "quick-start": { status: "completed" } } }
   }));
   assert.strictEqual(currentProfile.notes[0].text, "Keep exact text: }; </script> & café 🚀. INA 212(a)(2).");

@@ -137,3 +137,33 @@ coldApi.hydrateLegalReferences(coldSection);
 assert.equal(coldApi.cfrReferencePreviewHtml(coldSection, ["a", "1"]), coldHtml,
   "A cold CFR preview must match the same preview after normal reader hydration");
 console.log("PASS cold CFR previews: packed references hydrate before rich rendering");
+
+// Unresolved references render as non-anchor .reference-unavailable triggers
+// that surface citationNote in the popover without inventing a destination URL.
+const unresRef = {
+  start: 0, end: 25, text: "section 212(c) of the Act", family: "usc",
+  targetTitle: "8", targetSection: "1182", targetPath: ["c"],
+  resolution: "unresolved", officialUrl: "https://uscode.house.gov/us/usc/t8/s1182/",
+  ruleId: "embedded-exception",
+  citationNote: "Former INA 212(c) was repealed; no verified historical text is included for this date."
+};
+const unresHtml = api.legalReferenceHtml(unresRef, unresRef.text, { kind: "cfr", title: 8, referenceSourceText: unresRef.text });
+assert(!unresHtml.includes("<a") && !unresHtml.includes("href="), "Unresolved references must not render anchor links");
+assert(unresHtml.includes('class="statute-citation-link legal-reference-link reference-unavailable"'), "Unresolved references use the dotted unavailable trigger styling");
+assert(unresHtml.includes('role="button"') && unresHtml.includes('tabindex="0"') && unresHtml.includes('data-legal-reference'), "Unresolved references are keyboard-accessible popover triggers");
+assert(unresHtml.includes('data-reference-url=""'), "Unresolved triggers must strip any stale destination URL");
+assert(unresHtml.includes(`data-reference-note="${unresRef.citationNote}"`), "Unresolved triggers carry their explanatory citationNote");
+const unresContext = api.legalReferenceContextForElement({
+  dataset: {
+    referenceFamily: "usc", referenceResolution: "unresolved", referenceStatus: "transferred",
+    referenceTitle: "8", referenceSection: "1182", referencePath: '["c"]',
+    referenceUrl: "https://uscode.house.gov/us/usc/t8/s1182/",
+    referenceCitation: "INA 212(c)", referenceSourceText: unresRef.text,
+    referenceNote: unresRef.citationNote, referenceInaCitation: "INA 212(c)", referenceUscCitation: "8 U.S.C. 1182(c)"
+  }
+});
+assert.equal(unresContext.url, "", "Unresolved context must clear any external URL");
+assert.equal(unresContext.inaCitation, "", "Unresolved context must not present a current-law crosswalk");
+assert.equal(unresContext.citationNote, unresRef.citationNote, "Unresolved context retains citationNote for the popover");
+assert.equal(unresContext.heading, "INA 212(c)", "Unresolved context must not adopt a current section heading");
+console.log("PASS unresolved reference triggers: dotted button markup, empty destination URL, and preserved citationNote");

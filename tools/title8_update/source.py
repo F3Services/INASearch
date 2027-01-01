@@ -11,7 +11,7 @@ import zipfile
 DOWNLOAD_PAGE = 'https://uscode.house.gov/download.html'
 NAMESPACE = 'http://xml.house.gov/schemas/uslm/1.0'
 MAX_BYTES = 64 * 1024 * 1024
-RELEASE = r'\d+-\d+(?:not\d+-\d+)*'
+RELEASE = r'\d+-\d+(?:not\d+(?:-\d+)?)*'
 
 
 def digest(data):

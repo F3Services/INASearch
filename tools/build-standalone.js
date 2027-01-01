@@ -16,6 +16,8 @@ const { applyStatuteReferences } = require("./statute-references");
 const { applyStatuteFootnotes } = require("./statute-footnotes");
 const { applyGeneratedLegalReferences } = require("./legal-references");
 const { packLegalReferences } = require("./pack-legal-references");
+const { applyGeneratedTimeMentions } = require("../src/INASearch-Time");
+const { packTimeMentions } = require("./pack-time-mentions");
 const { indexStatuteRunIns } = require("./statute-run-ins");
 const { applyStatuteStatusMetadata } = require("./statute-status");
 const status = require("../src/INASearch-Statute-Status");
@@ -178,30 +180,77 @@ function openingIndexData(template, corpus) {
     else if (aggregate) badges.push([status.label(aggregate), aggregate]);
     chapters.set(chapter.number, [`usc:title:8:chapter:${encodeURIComponent(chapter.number)}`, `Chapter ${chapter.number}`, titleCase(chapter.title), badges, "intermediate"]);
   }
+  const referencedUsc = (corpus.referencedUsc?.titles || []).map(title => {
+    const disposition = status.aggregateSections(title.sections || []);
+    return [`usc:title:${title.number}`, `Title ${title.number}`, titleCase(title.name), disposition ? [[status.label(disposition), disposition]] : []];
+  });
+  const cfrTitleNumbers = [...new Set(corpus.cfr.parts.map(part => Number(part.title)))].sort((a, b) => a - b);
+  const cfr = cfrTitleNumbers.map(number => [`cfr:title:${number}`, `Title ${number}`, titleCase(corpus.cfr.titleNames?.[number] || `Title ${number}`)]);
+  const cfr8Chapters = new Map();
+  for (const part of corpus.cfr.parts || []) {
+    if (Number(part.title) !== 8) continue;
+    const ch = (part.hierarchy || []).find(level => String(level.type || "").toLowerCase() === "chapter");
+    if (!ch || !ch.number || cfr8Chapters.has(ch.number)) continue;
+    const cleanHeading = String(ch.heading || "").replace(new RegExp(`^chapter\\s+${String(ch.number).replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")}\\s*[—–-]?\\s*`, "i"), "").trim();
+    cfr8Chapters.set(ch.number, [`cfr:title:8:chapter:${encodeURIComponent(String(ch.number).toLowerCase())}`, `Chapter ${ch.number}`, titleCase(cleanHeading || `Chapter ${ch.number}`), [], "intermediate"]);
+  }
+  const referenced = [
+    ...referencedUsc.map(([id, , heading, badges]) => [id, `${id.split(":").pop()} U.S.C.`, heading, badges]),
+    ...cfrTitleNumbers
+      .filter(number => number !== 8)
+      .map(number => [`cfr:title:${number}`, `${number} CFR`, titleCase(corpus.cfr.titleNames?.[number] || `Title ${number}`)])
+  ];
   return {
     ina: corpus.inaHierarchy.titles.map(title => [title.id, `Title ${title.number}`, titleCase(title.heading)]),
     usc: [...chapters.values()],
-    referencedUsc: (corpus.referencedUsc?.titles || []).map(title => {
-      const disposition = status.aggregateSections(title.sections || []);
-      return [`usc:title:${title.number}`, `Title ${title.number}`, titleCase(title.name), disposition ? [[status.label(disposition), disposition]] : []];
-    }),
-    cfr: [...new Set(corpus.cfr.parts.map(part => Number(part.title)))].sort((a, b) => a - b).map(number => [`cfr:title:${number}`, `Title ${number}`, titleCase(corpus.cfr.titleNames?.[number] || `Title ${number}`)]),
+    uscTitle8: [["usc:title:8", "Title 8", titleCase(corpus.title8?.name || "Aliens and Nationality")]],
+    cfr8: [...cfr8Chapters.values()],
+    cfrTitle8: cfrTitleNumbers.includes(8) ? [["cfr:title:8", "Title 8", titleCase(corpus.cfr.titleNames?.[8] || "Aliens and Nationality")]] : [],
+    referenced,
+    referencedUsc,
+    cfr,
     urls: { ina: corpus.inaHierarchy.source.detailUrl, usc: "https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title8&num=0&edition=prelim" }
   };
 }
 
 function makeBuild(template, corpus, profile, options) {
-  const deliveryCorpus = options.compactCorpus ? packCorpusForDelivery(corpus)
-    : options.uncompressedCorpus ? packCorpusStringsForDelivery(corpus) : corpus;
-  const fullPayload = options.uncompressedCorpus
-    ? encodeUncompressedCorpus(deliveryCorpus)
-    : compressCorpus(deliveryCorpus, options.compactCorpus ? CORPUS_PACKING_FORMAT : "");
-  const corpusPayload = fullPayload;
-  if (!corpusPayload.payload) corpusPayload.payload = corpusPayload.base64;
+  const modularHosted = options.modularHosted === true;
+  let corpusPayload;
+  let signatureHashInput;
+  if (modularHosted) {
+    signatureHashInput = sha256(Buffer.from(String(corpus.corpusVersion || ""), "utf8"));
+    corpusPayload = {
+      manifest: {
+        schemaVersion: 1,
+        corpusSchemaVersion: corpus.schemaVersion,
+        corpusVersion: corpus.corpusVersion,
+        deliveryMode: "modular-brotli",
+        encoding: "utf-8",
+        compression: "brotli",
+        mediaType: "application/json",
+        contentType: "application/json",
+        charset: "utf-8",
+        catalogUrl: "./corpus/catalog.json.br",
+        presetDefaultUrl: "./corpus/preset-default.json.br",
+        uncompressedBytes: 0,
+        uncompressedSha256: signatureHashInput
+      },
+      payload: ""
+    };
+  } else {
+    const deliveryCorpus = options.compactCorpus ? packCorpusForDelivery(corpus)
+      : options.uncompressedCorpus ? packCorpusStringsForDelivery(corpus) : corpus;
+    const fullPayload = options.uncompressedCorpus
+      ? encodeUncompressedCorpus(deliveryCorpus)
+      : compressCorpus(deliveryCorpus, options.compactCorpus ? CORPUS_PACKING_FORMAT : "");
+    corpusPayload = fullPayload;
+    if (!corpusPayload.payload) corpusPayload.payload = corpusPayload.base64;
+    signatureHashInput = fullPayload.manifest.uncompressedSha256;
+  }
   const buildSignature = crypto.createHash("sha256")
     .update(template)
     .update(corpus.corpusVersion || "")
-    .update(fullPayload.manifest.uncompressedSha256)
+    .update(signatureHashInput)
     .update(options.variant)
     .digest("hex")
     .slice(0, 24);
@@ -212,12 +261,21 @@ function makeBuild(template, corpus, profile, options) {
     fileName: options.fileName,
     instanceId: buildSignature,
     hasLocalUscCache: options.hasLocalUscCache,
+    ...(modularHosted ? {
+      deliveryMode: "modular-brotli",
+      corpusBaseUrl: "./corpus",
+      reportEndpoint: "/api/report"
+    } : {
+      corpusBaseUrl: "https://inasearch.pages.dev/corpus",
+      reportEndpoint: "https://inasearch.pages.dev/api/report"
+    }),
     title8ChapterDispositions: {
       sourceSha256: corpus.sources.title8.sourceSha256,
       labels: corpus.title8.chapterDispositions
     },
     cfrHierarchyVersion: corpus.legalReferenceMetadata.cfrHierarchyVersion,
     uscHierarchyVersion: corpus.legalReferenceMetadata.uscHierarchyVersion,
+    timeDetectorVersion: corpus.timeMentionMetadata?.detectorVersion || "",
     statuteRunInRevision: corpus.title8.runInRevision,
     statuteNoteLayoutRevision: corpus.title8.houseFootnoteMetadata?.noteLayoutRevision || 0,
     referencedUscVersion: corpus.referencedUsc?.version || "",
@@ -262,6 +320,8 @@ template = replaceRuntimeBlock(template, "BROTLI", "inaSearchBrotliRuntime", bui
 template = template.replace("<!-- INA_SEARCH_THIRD_PARTY_LICENSES -->", () => `<!-- INA_SEARCH_THIRD_PARTY_LICENSES\nINASearch application code\n\n${fs.readFileSync(path.join(root, "LICENSE"), "utf8")}\n${fs.readFileSync(path.join(root, "THIRD-PARTY-NOTICES.txt"), "utf8")}\n-->`);
 template = replaceRuntimeBlock(template, "INSERTIONS", "inaSearchInsertionsRuntime", fs.readFileSync(path.join(sourceDir, "INASearch-Insertions.js"), "utf8"));
 template = replaceRuntimeBlock(template, "ANNOTATIONS", "inaSearchAnnotationsRuntime", fs.readFileSync(path.join(sourceDir, "INASearch-Annotations.js"), "utf8"));
+template = replaceRuntimeBlock(template, "TIME", "inaSearchTimeRuntime", fs.readFileSync(path.join(sourceDir, "INASearch-Time.js"), "utf8"));
+template = replaceRuntimeBlock(template, "CORPUS_CATALOG", "inaSearchCorpusCatalogRuntime", fs.readFileSync(path.join(sourceDir, "INASearch-Corpus-Catalog.js"), "utf8"));
 template = replaceRuntimeBlock(template, "COMMAND", "inaSearchCommandRuntime", fs.readFileSync(path.join(sourceDir, "INASearch-Command.js"), "utf8"));
 template = replaceRuntimeBlock(template, "WORKSPACE", "inaSearchWorkspaceRuntime", fs.readFileSync(path.join(sourceDir, "INASearch-Workspace.js"), "utf8"));
 template = replaceRuntimeBlock(template, "USLM", "inaSearchUslmRuntime", fs.readFileSync(path.join(sourceDir, "INASearch-USLM.js"), "utf8"));
@@ -271,7 +331,6 @@ template = replaceInertRuntimeBlock(template, "SEARCH_WORKER", "inaSearchSearchW
 template = replaceRuntimeBlock(template, "EMBEDDED_REFERENCES", "inaSearchEmbeddedReferencesRuntime", fs.readFileSync(path.join(root, "tools", "embedded-references.js"), "utf8"));
 template = replaceRuntimeBlock(template, "LEGAL_REFERENCES", "inaSearchLegalReferencesRuntime", fs.readFileSync(path.join(root, "tools", "legal-references.js"), "utf8"));
 template = replaceRuntimeBlock(template, "CFR_HIERARCHY", "inaSearchCfrHierarchyRuntime", fs.readFileSync(path.join(sourceDir, "INASearch-CFR-Hierarchy.js"), "utf8"));
-template = replaceRuntimeBlock(template, "UPDATER", "inaSearchUpdaterRuntime", fs.readFileSync(path.join(sourceDir, "INASearch-CFR-XML.js"), "utf8") + "\n" + fs.readFileSync(path.join(sourceDir, "INASearch-Updater.js"), "utf8"));
 const fullCorpus = readAssignedObject("INASearch-Corpus.js", "INA_SEARCH_CORPUS");
 fullCorpus.inaHierarchy = readAssignedObject("INASearch-INA-Hierarchy.js", "INA_SEARCH_INA_HIERARCHY");
 fullCorpus.legalReferencePolicy = readAssignedObject("INASearch-Legal-Reference-Policy.js", "INA_SEARCH_LEGAL_REFERENCE_POLICY");
@@ -299,7 +358,10 @@ require("./historical-ina.js").applyHistoricalReferences(fullCorpus);
 const definitionSource = readAssignedObject("INASearch-Definitions.js", "INA_SEARCH_DEFINITIONS");
 const uscisGlossarySource = readAssignedObject("INASearch-USCIS-Glossary.js", "INA_SEARCH_USCIS_GLOSSARY");
 fullCorpus.definitions = buildDefinitionCatalog(fullCorpus, definitionSource, uscisGlossarySource);
+fullCorpus.timeMentionResolutions = JSON.parse(fs.readFileSync(path.join(root, "sources", "legal", "time-mention-resolutions.json"), "utf8"));
+applyGeneratedTimeMentions(fullCorpus);
 packLegalReferences(fullCorpus);
+packTimeMentions(fullCorpus);
 const deliveredCorpus = prepareDeliveryCorpus(fullCorpus);
 const defaultProfile = readAssignedObject("INASearch-Profile.js", "INA_SEARCH_PROFILE");
 const openingIndex = openingIndexData(template, fullCorpus);
@@ -334,13 +396,27 @@ const variants = [
     compactShell: true
   }
 ];
-const results = variants.map(options => makeBuild(template, deliveredCorpus, defaultProfile, { ...options, openingIndex }));
+const hostedOptions = {
+  variant: "hosted",
+  displayName: "INASearch",
+  fileName: "index.html",
+  outputDirectory: "cloudflare-pages",
+  hasLocalUscCache: true,
+  modularHosted: true,
+  compactShell: true
+};
+const results = [
+  ...variants.map(options => makeBuild(template, deliveredCorpus, defaultProfile, { ...options, openingIndex })),
+  makeBuild(template, deliveredCorpus, defaultProfile, { ...hostedOptions, openingIndex })
+];
 for (const options of variants) makeBuild(debugTemplate, deliveredCorpus, defaultProfile, { ...options, openingIndex, outputDirectory: "tmp/debug" });
 
 for (const result of results) {
-  const corpusSize = result.manifest.compression !== "none"
-    ? `${result.manifest.compressedBytes} ${result.manifest.compression} bytes`
-    : `${result.manifest.uncompressedBytes} uncompressed JSON bytes`;
+  const corpusSize = result.manifest.deliveryMode === "modular-brotli"
+    ? "modular-brotli external shards"
+    : result.manifest.compression !== "none"
+      ? `${result.manifest.compressedBytes} ${result.manifest.compression} bytes`
+      : `${result.manifest.uncompressedBytes} uncompressed JSON bytes`;
   console.log(`${result.fileName}\t${result.bytes} bytes\t${result.instanceId}\t${corpusSize}`);
 }
 console.log(`annotations\t${annotationBundleReport.javascriptBytes} JS bytes\t${annotationBundleReport.cssBytes} CSS bytes\t${annotationBundleReport.fontBytes} font bytes\tPretext ${annotationBundleReport.pretextIncluded ? "included" : "absent"}`);

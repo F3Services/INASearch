@@ -81,7 +81,73 @@ assert.deepEqual(overlapResult.materializeOccurrences({limit:10}).rows.map(row=>
 assert.deepEqual(query.matchAtom('banana',{kind:'phrase',value:'ana'}).map(hit=>[hit.start,hit.end]),[[1,4],[3,6]],'quoted substrings retain overlapping starts');
 assert.deepEqual(query.matchAtom('a a a',{kind:'phrase',value:'a a'}).map(hit=>[hit.start,hit.end]),[[0,3],[2,5]],'literal multiword phrases retain overlaps');
 assert.deepEqual(query.matchAtom('𐐀𐐀𐐀',{kind:'phrase',value:'𐐀𐐀'}).map(hit=>[hit.start,hit.end]),[[0,4],[2,6]],'overlap starts respect Unicode code points and source offsets');
+const phraseCorpus={corpusVersion:'or-snippets-fixture',title8:{sections:[]},inaCrosswalk:[],cfr:{parts:[],appendices:[],sections:[{
+  id:'8:103.2',title:8,section:'103.2',heading:'Procedure',blocks:[
+    {t:'p',a:'(a)',x:'An agency may reject or deny a request.'},
+    {t:'p',a:'(b)',x:'An agency may deny a late request.'}
+  ]
+}]}};
+const phraseProjection=occurrence.buildProjection(phraseCorpus);
+const phraseSearch=(input,preferences={})=>{
+  const ast=command.parseCommand(input);
+  assert.equal(ast.status,'valid');
+  const resolve=node=>{
+    if(node.type==='in' && node.value==='103.2')node.resolved={valid:true,family:'cfr',sectionIds:new Set(['8:103.2'])};
+    node.children?.forEach(resolve);
+    if(node.child)resolve(node.child);
+  };
+  resolve(ast.expression);
+  const options={plan:{expression:ast.expression},...preferences};
+  return {ast,options,result:query.search(phraseProjection,ast,options)};
+};
+const phraseCases=[
+  ['("may reject or deny" OR "may reject" OR "may deny")',['may reject or deny','may reject','may deny']],
+  ['in:103.2 ("may reject or deny" OR "may reject" OR "may deny")',['may reject or deny','may reject','may deny']],
+  ['in:103.2 (agency OR request)',['agency','request','agency','request']],
+  ['in:103.2 ("may reject" OR "may deny") -absent',['may reject','may deny']]
+].map(([input,matches])=>{
+  const entry=phraseSearch(input,{suppressContainedMatches:false}), rows=entry.result.materializeOccurrences({limit:100}).rows;
+  assert.equal(entry.result.totalOccurrences,matches.length,`OR occurrence count: ${input}`);
+  assert.deepEqual(rows.map(row=>row.snippet.parts.filter(part=>part.match).map(part=>part.text).join('')),matches);
+  assert(rows.every(row=>row.snippets.length===1 && row.evidence.length===0),`Each OR hit must show only its own snippet: ${input}`);
+  assert(rows.every(row=>!row.grouped),'OR alternatives do not require a shared ancestor');
+  assert.deepEqual(entry.result.materializeOccurrences({start:1,limit:1}).rows,[rows[1]],'paging preserves the individual OR hit');
+  return entry;
+});
+const phraseAnd=phraseSearch('in:103.2 "may reject" "may deny" common:section').result;
+assert.equal(phraseAnd.totalOccurrences,2,'AND retains both required matches');
+assert.equal(phraseAnd.totalGroups,1,'AND keeps its common ancestor group');
+assert(phraseAnd.materializeOccurrences().rows.every(row=>row.grouped && row.commonPath.length===0),'AND evidence stays grouped at the qualifying ancestor');
+const coveredQuery='in:103.2 ("may reject or deny" OR "may reject" OR "may deny")';
+const covered=phraseSearch(coveredQuery).result;
+assert.equal(covered.totalOccurrences,2,'Covered shorter matches are hidden by default');
+assert.equal(covered.sections[0].totalOccurrences,2,'Section totals count visible matches');
+assert(covered.hierarchy.every(node=>node.totalOccurrences===2),'Hierarchy totals count visible matches');
+assert.deepEqual(covered.materializeOccurrences().rows.map(row=>row.snippet.parts.filter(part=>part.match).map(part=>part.text).join('')),['may reject or deny','may deny']);
+assert.equal(covered.materializeOccurrences({start:1,limit:1}).rows[0].path.join('/'),'b','Pagination follows visible matches');
+assert.equal(phraseSearch('in:103.2 "may reject or deny" "may reject"').result.totalOccurrences,1,'Display suppression runs after AND qualification');
+const visibleMatches=(text,expression,options={})=>{
+  const fixture=structuredClone(phraseCorpus);
+  fixture.cfr.sections[0].blocks=[{t:'p',a:'(a)',x:text}];
+  const result=query.search(occurrence.buildProjection(fixture),{expression},{plan:{expression},...options});
+  return result.materializeOccurrences({limit:100}).rows.map(row=>text.slice(row.snippet.matchStart,row.snippet.matchEnd));
+};
+const phrase=value=>atom(value,'substring','phrase');
+assert.deepEqual(visibleMatches('banana banana',or(phrase('banana'),phrase('ana'),phrase('na'))),['banana','banana'],'Nested terms retain the longest match at each location');
+assert.deepEqual(visibleMatches('banana',or(phrase('ana'),phrase('nan'))),['ana','nan','ana'],'Partial overlaps remain separate hits');
+assert.deepEqual(visibleMatches('Café, air café',or(phrase('cafe air'),atom('cafe'))),['Café, air','café'],'Mixed source and normalized offsets preserve separate shorter matches');
+assert.deepEqual(visibleMatches('  alpha — beta alpha  ',or(phrase('alpha — beta'),atom('alpha'))),['alpha — beta','alpha'],'Mixed coordinates account for leading and collapsed separators');
+assert.deepEqual(visibleMatches('Xalpha betay Xalpha betay',or(phrase('alpha beta'),atom('alpha'))),['alpha beta','alpha beta'],'Phrase boundaries inside words retain their exact positions');
+assert.deepEqual(visibleMatches('alpha beta alpha beta',or(phrase('alpha beta'),phrase('beta alpha'),atom('alpha'))),['alpha beta','beta alpha','alpha beta'],'Overlapping longer phrases remain visible in mixed coordinates');
+assert.deepEqual(visibleMatches(' alpha alpha',or(phrase(' alpha'),atom('alpha'))),[' alpha',' alpha'],'Whitespace-sensitive boundaries use exact source spans');
+assert.deepEqual(visibleMatches('alpha beta\u037a',or(atom('alpha-beta'),phrase('beta\u037a'))),['alpha beta','beta\u037a'],'A letter that normalizes to a separator must not turn partial overlap into containment');
+assert.deepEqual(visibleMatches('may reject or deny',or(and(phrase('may reject or deny'),atom('absent')),phrase('may reject'))),['may reject'],'An unsuccessful longer branch cannot hide a successful shorter match');
+assert.deepEqual(visibleMatches('may reject or deny',and(phrase('may reject'),not(phrase('may reject or deny')))),[],'Suppression does not change negation');
+phraseCases.push(phraseSearch(coveredQuery));
 Promise.all(applicationCases.map(async ({ast,options,result})=>{
   const asynchronous=await query.searchAsync(projection,ast,options);
   assert.deepEqual(asynchronous.materializeOccurrences({limit:100}),result.materializeOccurrences({limit:100}),'application plan sync/async parity');
-})).then(()=>console.log('PASS nested expression semantics, source domains, literal whitespace and deepest groups')).catch(error=>{console.error(error);process.exitCode=1;});
+}).concat(phraseCases.map(async ({ast,options,result})=>{
+  const asynchronous=await query.searchAsync(phraseProjection,ast,options);
+  assert.deepEqual(asynchronous.materializeOccurrences({limit:100}),result.materializeOccurrences({limit:100}),'OR snippets retain sync/async parity');
+}))).then(()=>console.log('PASS nested expression semantics, source domains, literal whitespace and deepest groups')).catch(error=>{console.error(error);process.exitCode=1;});

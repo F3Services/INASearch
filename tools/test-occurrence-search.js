@@ -137,8 +137,8 @@ async function syntheticTests() {
   assert.strictEqual(new Set(repeatedStatutePaths.map(fragment => fragment.occurrenceKeys.at(-1))).size, 2, "Repeated statute paths lost source-order occurrence identity.");
   assert(repeatedStatutePaths.every(fragment => Number.isInteger(fragment.source.ordinal) && Array.isArray(fragment.source.recordPath)), "A repeated statute source locator is ambiguous.");
 
-  for (const included of ["ordinaryneedle", "footneed", "tableword", "appendixneedle"]) assert(projection.fragments.some(fragment => fragment.normalized.includes(included)), `${included} was omitted from primary CFR text.`);
-  for (const excluded of ["editorialneedle", "effectiveneedle", "legacyeditorialneedle", "sourcecreditneedle"]) assert(!projection.fragments.some(fragment => fragment.contentKind !== "annotations" && fragment.normalized.includes(excluded)), `${excluded} should be excluded from primary CFR text.`);
+  for (const included of ["ordinaryneedle", "effectiveneedle", "footneed", "tableword", "appendixneedle"]) assert(projection.fragments.some(fragment => fragment.contentKind !== "annotations" && fragment.normalized.includes(included)), `${included} was omitted from primary CFR text.`);
+  for (const excluded of ["editorialneedle", "legacyeditorialneedle", "sourcecreditneedle"]) assert(!projection.fragments.some(fragment => fragment.contentKind !== "annotations" && fragment.normalized.includes(excluded)), `${excluded} should be excluded from primary CFR text.`);
   const reservedRange = projection.fragments.filter(fragment => fragment.source?.rangePaths && fragment.text.includes("Reserved"));
   assert.strictEqual(reservedRange.length, 1, "A CFR reserved range was split into endpoint occurrences.");
   assert.strictEqual(reservedRange[0].citation, "8 CFR 1.1(c)–(d)", "A CFR range lost its citation label.");
@@ -280,7 +280,8 @@ async function realCorpusTests() {
   assert(!projection.fragments.some(fragment => fragment.recordId === "8-1160" && fragment.source?.runInCollision), "INA 210 still contains colliding run-in citation paths.");
   assert(projection.fragments.some(fragment => fragment.kind === "cfr-table-cell"), "No CFR table cells were projected.");
   assert(projection.fragments.some(fragment => fragment.kind === "cfr-footnote"), "No CFR footnotes were projected.");
-  assert(!projection.fragments.some(fragment => fragment.contentKind !== "annotations" && ["editorial", "effective-date"].includes(fragment.noteType)), "Excluded CFR notes entered the projection.");
+  assert(!projection.fragments.some(fragment => fragment.contentKind !== "annotations" && ["editorial", "source-credit"].includes(fragment.noteType)), "Excluded CFR editorial/source-credit notes entered primary legal search.");
+  assert(projection.fragments.some(fragment => fragment.contentKind === "law" && fragment.noteType === "effective-date"), "CFR effective-date notes did not enter primary legal search.");
   assert(!projection.fragments.some(fragment => fragment.contentKind !== "annotations" && fragment.authority === "ina" && /\b\d{1,2}\d{1,2}\s+(?:so in original|see )/i.test(fragment.text)), "Flattened House editorial footnote prose entered primary legal search.");
   assert.strictEqual(occurrence.search(projection, "occupational physically", { authorities: "ina", scope: { ina: { inaSections: ["212"] } } }).totalOccurrences, 0, "Real duplicate INA 212(t)(1) occurrences were merged.");
   assert.strictEqual(occurrence.search(projection, "Newburyport Plymouth", { authorities: "cfr", scope: { cfr: { titles: ["8"], sections: ["100.4"] } } }).totalOccurrences, 0, "Real repeated 8 CFR 100.4(a) rows were merged.");

@@ -1,10 +1,11 @@
 /* Shared, DOM-free execution of structured search scopes in the worker and fallback. */
 (function(root, factory) {
   const api = factory(typeof module === "object" && module.exports ? require("./INASearch-Occurrence") : root.INA_SEARCH_OCCURRENCE,
-    typeof module === "object" && module.exports ? require("./INASearch-Annotations") : root.INA_SEARCH_ANNOTATIONS);
+    typeof module === "object" && module.exports ? require("./INASearch-Annotations") : root.INA_SEARCH_ANNOTATIONS,
+    typeof module === "object" && module.exports ? require("./INASearch-Time") : root.INA_SEARCH_TIME);
   if (typeof module === "object" && module.exports) module.exports = api;
   root.INA_SEARCH_QUERY = api;
-})(globalThis, function(occurrence, annotations) {
+})(globalThis, function(occurrence, annotations, timeEngine) {
   "use strict";
   const prefix = (path, parent) => (parent || []).every((part, i) => String(path?.[i]) === String(part));
   const pathKey = path => (path || []).map(String).join("/");
@@ -246,13 +247,60 @@
     return hits;
   }
   const expandingCharacters = new WeakMap();
+  const NON_EXPANDING_ASCII_LEGAL_RE = /^[\x00-\x7f\u00a0\u00a7\u2010-\u201f\u2026]*$/;
+  function hasExpandingCharacters(fragment) {
+    if (fragment._exp !== undefined) return fragment._exp;
+    let cached = expandingCharacters.get(fragment);
+    if (cached !== undefined) return cached;
+    const text = fragment.text;
+    if (NON_EXPANDING_ASCII_LEGAL_RE.test(text)) {
+      if (Object.isExtensible(fragment)) Object.defineProperty(fragment, "_exp", { value: false, enumerable: false });
+      else expandingCharacters.set(fragment, false);
+      return false;
+    }
+    cached = false;
+    for (const match of text.matchAll(/[^\x00-\x7f\u00a0\u00a7\u2010-\u201f\u2026]/gu)) {
+      if (normalize(match[0]).length > 1) { cached = true; break; }
+    }
+    if (Object.isExtensible(fragment)) Object.defineProperty(fragment, "_exp", { value: cached, enumerable: false });
+    else expandingCharacters.set(fragment, cached);
+    return cached;
+  }
+  function countSingleAtomMatches(fragment, compiled) {
+    const atom = compiled.atoms[0], needle = atom.normalized;
+    const text = fragment.normalized ?? normalize(fragment.text);
+    let start = text.indexOf(needle);
+    if (start < 0) return 0;
+    if (hasExpandingCharacters(fragment)) return rawMatches(fragment.text, compiled, [{ start: 0, end: fragment.text.length }], text).length;
+    let count = 0;
+    while (start >= 0) {
+      count += 1;
+      start = text.indexOf(needle, start + 1);
+    }
+    return count;
+  }
   function indexedMatches(fragment, compiled) {
     if (!compiled.atoms.length) return [];
-    const text = fragment.normalized ?? normalize(fragment.text), matches = new Map();
-    for (const atom of compiled.atoms) {
+    const text = fragment.normalized ?? normalize(fragment.text);
+    if (compiled.atoms.length === 1 && !compiled.atoms[0].phrase && compiled.atoms[0].mode !== "word") {
+      const atom = compiled.atoms[0], needle = atom.normalized;
+      let start = text.indexOf(needle);
+      if (start < 0) return [];
+      if (hasExpandingCharacters(fragment)) return rawMatches(fragment.text, compiled, [{ start: 0, end: fragment.text.length }], text);
+      const hits = [], len = needle.length, clauses = atom.clauseIndexes;
+      while (start >= 0) {
+        hits.push({ start, end: start + len, normalized: true, atomIndex: atom.index, clauses });
+        start = text.indexOf(needle, start + 1);
+      }
+      return hits;
+    }
+    let matches = null;
+    for (let a = 0; a < compiled.atoms.length; a++) {
+      const atom = compiled.atoms[a];
       if (atom.phrase || atom.mode === "word") {
         if(!text.includes(atom.normalized))continue;
         for (const hit of specialMatches(fragment.text, atom, fragment)) {
+          if (!matches) matches = new Map();
           const key=`raw:${hit.start}:${hit.end}`, previous=matches.get(key);
           if(previous) previous.clauses=[...new Set([...previous.clauses,...atom.clauseIndexes])];
           else matches.set(key,{...hit,atomIndex:atom.index,clauses:atom.clauseIndexes});
@@ -260,18 +308,20 @@
         continue;
       }
       let start = text.indexOf(atom.normalized);
+      if (start < 0) continue;
+      if (!matches) matches = new Map();
+      const len = atom.normalized.length, clauses = atom.clauseIndexes, atomIndex = atom.index;
       while (start >= 0) {
-        const end = start + atom.normalized.length, key = `${start}:${end}`, previous = matches.get(key);
-        if (previous) previous.clauses = [...new Set([...previous.clauses, ...atom.clauseIndexes])];
-        else matches.set(key, { start, end, normalized: true, atomIndex: atom.index, clauses: atom.clauseIndexes });
+        const end = start + len, key = `${start}:${end}`, previous = matches.get(key);
+        if (previous) previous.clauses = [...new Set([...previous.clauses, ...clauses])];
+        else matches.set(key, { start, end, normalized: true, atomIndex, clauses });
         start = text.indexOf(atom.normalized, start + 1);
       }
     }
-    if (!matches.size) return [];
+    if (!matches) return [];
     // Compatibility characters such as ligatures can yield two normalized hits
     // at one source character. Preserve source-occurrence deduplication there.
-    if (!expandingCharacters.has(fragment)) expandingCharacters.set(fragment, [...fragment.text.matchAll(/[^\x00-\x7f]/gu)].some(match => normalize(match[0]).length > 1));
-    if (expandingCharacters.get(fragment)) return rawMatches(fragment.text, compiled, [{ start: 0, end: fragment.text.length }], text);
+    if (hasExpandingCharacters(fragment)) return rawMatches(fragment.text, compiled, [{ start: 0, end: fragment.text.length }], text);
     return [...matches.values()];
   }
   function sourceHit(fragment, hit, mappings) {
@@ -298,12 +348,36 @@
     const compiled=occurrence.compileQuery({expression:{...node,type:"atom"}});
     return rawMatches(text,compiled,[{start:0,end:text.length}]);
   }
+  function expressionHasTime(node) {
+    if (!node) return false;
+    if (node.type === "time") return true;
+    if (node.child) return expressionHasTime(node.child);
+    return Array.isArray(node.children) && node.children.some(expressionHasTime);
+  }
+  function resolveTimeSpec(node) {
+    if (node?.spec) return node.spec;
+    if (!timeEngine?.parseTimeQuery) return null;
+    const parsed = timeEngine.parseTimeQuery(node?.value || "");
+    return parsed.ok ? parsed.spec : null;
+  }
   function previewText(text, ast, ranges = []) {
     const compiled=occurrence.compileQuery(ast.expression ? {...ast,expression:normalizeExpression(ast.expression)} : ast);
     const hits = rawMatches(text, compiled, [{ start: 0, end: text.length }]);
     let evidence = [...ranges, ...hits];
     if(compiled.expression) {
-      const result=evaluateExpression(compiled.expression,[{hits}],{atom:(node,item)=>item.hits.filter(hit=>hit.clauses.includes(node.atomIndex)),cites:()=>ranges,in:()=>true,has:()=>true});
+      const dynamicTimes = expressionHasTime(compiled.expression) && timeEngine?.extractTimeMentions ? timeEngine.extractTimeMentions(text) : [];
+      let timeClauseSeq = 0;
+      const result=evaluateExpression(compiled.expression,[{hits}],{
+        atom:(node,item)=>item.hits.filter(hit=>hit.clauses.includes(node.atomIndex)),
+        cites:()=>ranges,
+        time:node=>{
+          const spec = resolveTimeSpec(node);
+          const clauseId = `time:${++timeClauseSeq}`;
+          return spec && timeEngine ? dynamicTimes.filter(tm => timeEngine.timeTargetMatches(tm.targetKey, spec)).map(tm => ({ start: tm.start, end: tm.end, clauses: [clauseId] })) : [];
+        },
+        in:()=>true,
+        has:()=>true
+      });
       evidence=result.matched ? [...result.evidence] : [];
       if(result.matched && !evidence.length)evidence=[{start:0,end:Math.min(200,text.length),match:false}];
     }
@@ -321,7 +395,7 @@
   }
   const descriptorCache=new WeakMap();
   function descriptorFor(fragment,settings) {
-    if(settings.scope)return occurrence.bucketFor(fragment,settings);
+    if(settings.scope || settings.commonDepths[fragment.authority]===Infinity)return occurrence.bucketFor(fragment,settings);
     const depth=settings.commonDepths[fragment.authority];
     let cache=descriptorCache.get(fragment);
     if(!cache){cache=new Map();descriptorCache.set(fragment,cache);}
@@ -376,7 +450,7 @@
       if(node.type==="in")return {matched:domain.some(item=>callbacks.in(node,item,context)),evidence:new Set(),domain};
       const evidence=[];
       for(const item of domain) {
-        const matches=(node.type==="cites" ? callbacks.cites : callbacks.atom)(node,item,context);
+        const matches=(node.type==="cites" ? callbacks.cites : node.type==="time" ? callbacks.time : callbacks.atom)(node,item,context);
         if(Array.isArray(matches))evidence.push(...matches);
         else if(matches)evidence.push(item);
       }
@@ -388,7 +462,7 @@
     return prepareExpression(expression,callbacks)(items);
   }
   function requirementCount(node) {
-    if(node.type==="atom" || node.type==="cites")return 1;
+    if(node.type==="atom" || node.type==="cites" || node.type==="time")return 1;
     if(node.type==="not")return 0;
     if(node.type==="and")return node.children.reduce((sum,child)=>sum+requirementCount(child),0);
     if(node.children)return Math.max(0,...node.children.map(requirementCount));
@@ -420,16 +494,19 @@
     // textual/citation evidence. Keep negative-only hits (which may veto a
     // sibling fragment), and retain empty candidates whenever negation or a
     // source/association filter can itself satisfy a nested alternative.
-    const canMatchWithoutEvidence=node=>node.type==="atom" || node.type==="cites" ? false
+    const canMatchWithoutEvidence=node=>node.type==="atom" || node.type==="cites" || node.type==="time" ? false
       : node.type==="and" ? node.children.every(canMatchWithoutEvidence)
       : node.children ? node.children.some(canMatchWithoutEvidence) : true;
     const needsEmpty=canMatchWithoutEvidence(expression) || leaves.some(node=>node.type==="has" || node.type==="in");
     const citationLeaves=leaves.filter(leaf=>leaf.type==="cites");
+    const timeLeaves=leaves.filter(leaf=>leaf.type==="time");
+    for(const leaf of timeLeaves)if(!leaf.spec)leaf.spec=resolveTimeSpec(leaf);
     const contentKinds=new Set([options.contentKind || "law"]);
     if(!options.contentKind && leaves.some(node=>node.type==="in" && node.value==="annotations"))contentKinds.add("annotations");
     const callbacks={
       atom:(node,item)=>item.hits.filter(hit=>hit.clauses.includes(node.atomIndex)).map(hit=>item.evidence.get(hit)),
       cites:(node,item)=>item.citationEvidence.get(node) || [],
+      time:(node,item)=>item.timeEvidence.get(node) || [],
       in:(node,item)=>node.value==="law" ? (item.fragment.contentKind || "law")==="law" : node.value==="annotations" ? item.fragment.contentKind==="annotations" : node.value==="notes" ? false : /^highlights/.test(node.value) ? item.saved.length>0 : (node.resolved ? scopeMatches(item.fragment,node.resolved) : authorityMatches(item.fragment,node)),
       has:(node,items)=>node.kinds.some(kind=>kind==="highlights" ? items.some(item=>item.saved.length) : items.some(item=>(personal.notes || []).some(note=>(note.coverageScopes || []).some(scope=>scopeMatches(item.fragment,scope)) || (note.associations || []).some(association=>!association.end && associationMatches(item.fragment,association)))))
     };
@@ -440,7 +517,8 @@
       if(exactViews.has(item))return exactViews.get(item);
       const hits=exactMatches(item.fragment,compiled,item.saved), evidence=new Map(hits.map(hit=>[hit,{fragment:item.fragment,saved:item.saved,hit,exact:true}]));
       const citationEvidence=new Map([...item.citationEvidence].map(([leaf,entries])=>[leaf,entries.filter(e=>item.saved.some(range=>range.start<=e.hit.start && range.end>=e.hit.end)).map(e=>({...e,exact:true}))]));
-      const view={...item,hits,evidence,citationEvidence,exact:true,intervals:mergeIntervals(item.saved)};exactViews.set(item,view);return view;
+      const timeEvidence=new Map([...item.timeEvidence].map(([leaf,entries])=>[leaf,entries.filter(e=>item.saved.some(range=>range.start<=e.hit.start && range.end>=e.hit.end)).map(e=>({...e,exact:true}))]));
+      const view={...item,hits,evidence,citationEvidence,timeEvidence,exact:true,intervals:mergeIntervals(item.saved)};exactViews.set(item,view);return view;
     });
     const rootFilters=expression.type==="and" ? expression.children.filter(domainExpression) : domainExpression(expression)?[expression]:[];
     const domainMatch=(node,fragment,saved)=>node.type==="in" ? callbacks.in(node,{fragment,saved}) : node.type==="not" ? !domainMatch(node.child,fragment,saved) : node.type==="and" ? node.children.every(child=>domainMatch(child,fragment,saved)) : node.children.some(child=>domainMatch(child,fragment,saved));
@@ -457,15 +535,35 @@
       const intervals=exact ? mergeIntervals(saved) : [{start:0,end:fragment.text.length}];
       if(!intervals.length)continue;
       const hits=exact ? exactMatches(fragment,compiled,saved) : indexedMatches(fragment,compiled);
-      if(!needsEmpty && !hits.length && !citationLeaves.length)continue;
-      const item={fragment,saved,hits,intervals,evidence:new Map(),citationEvidence:new Map()};
+      if(!needsEmpty && !hits.length && !citationLeaves.length && !timeLeaves.length)continue;
+      let fTimes = null;
+      if (timeLeaves.length && timeEngine) {
+        fTimes = Array.isArray(fragment.times) ? fragment.times
+          : projection.hasPrecomputedTimes ? null
+          : (fragment.times = fragment.source?.field === "sourceCredit" || !timeEngine.extractTimeMentions
+            ? []
+            : timeEngine.extractTimeMentions(fragment.text).map(item => ({ start: item.start, end: item.end, targetKey: item.targetKey })));
+      }
+      if (!needsEmpty && !hits.length && (!citationLeaves.length || !fragment.references?.length) && (!fTimes || !fTimes.length)) continue;
+      const item={fragment,saved,hits,intervals,evidence:new Map(),citationEvidence:new Map(),timeEvidence:new Map()};
       for(const hit of hits)item.evidence.set(hit,{fragment,saved,hit});
       for(const leaf of citationLeaves) {
         const evidence=[];
         for(const ref of fragment.references || [])if(referenceMatches(ref,leaf.resolved || {}) && (!exact || intervals.some(range=>range.start<=ref.start && range.end>=ref.end)))evidence.push({fragment,saved,hit:{start:ref.start,end:ref.end,clauses:[`cites:${leaves.indexOf(leaf)}`]}});
         item.citationEvidence.set(leaf,evidence);
       }
-      if(!needsEmpty && !hits.length && ![...item.citationEvidence.values()].some(value=>value.length))continue;
+      for(const leaf of timeLeaves) {
+        const evidence=[];
+        if(leaf.spec && timeEngine && fTimes?.length) {
+          for(const tm of fTimes) {
+            if(timeEngine.timeTargetMatches(tm.targetKey,leaf.spec) && (!exact || intervals.some(range=>range.start<=tm.start && range.end>=tm.end))) {
+              evidence.push({fragment,saved,hit:{start:tm.start,end:tm.end,clauses:[`time:${leaves.indexOf(leaf)}`]}});
+            }
+          }
+        }
+        item.timeEvidence.set(leaf,evidence);
+      }
+      if(!needsEmpty && !hits.length && ![...item.citationEvidence.values()].some(value=>value.length) && ![...item.timeEvidence.values()].some(value=>value.length))continue;
       const minimum=allowAncestors ? settings.commonDepths[fragment.authority] : Infinity;
       for(let depth=fragment.path.length;depth>=Math.min(minimum,fragment.path.length);depth--) {
         const occurrenceKey=depth===fragment.path.length ? fragment.deepestOccurrenceKey || (depth?fragment.occurrenceKeys[depth-1]:fragment.rootOccurrenceKey) : depth?fragment.occurrenceKeys[depth-1]:fragment.rootOccurrenceKey;
@@ -493,11 +591,35 @@
         const exactOnly=exactEvidence.length ? exactEvidence.every(e=>e.exact) : (result.domain || []).some(item=>item.fragment===fragment && item.exact);
         const mixed=hits.some(hit=>hit.normalized)&&hits.some(hit=>!hit.normalized);
         const unique=new Map();for(let hit of hits){if(mixed)hit=sourceHit(fragment,hit,mappings);const key=`${hit.normalized?'n':'r'}:${hit.start}:${hit.end}`;if(!unique.has(key))unique.set(key,hit);else unique.get(key).clauses=[...new Set([...(unique.get(key).clauses || []),...(hit.clauses || [])])];}
-        selected.push({...item,atoms:compiled.atoms,hits:[...unique.values()],bucket,evidence,settings,grouped:allowAncestors,resultKind:fragment.contentKind || "law",highlightMode:exactOnly?"exact":null});
+        // OR alternatives stand on their own; only conjunctions need witnesses.
+        selected.push({...item,atoms:compiled.atoms,hits:[...unique.values()],bucket,evidence:allowAncestors ? evidence : [],settings,grouped:allowAncestors,resultKind:fragment.contentKind || "law",highlightMode:exactOnly?"exact":null});
       }
     }
     selected.sort((a,b)=>a.fragment.sourceOrder-b.fragment.sourceOrder || a.hits[0].start-b.hits[0].start);
     return materializedResult(projection,selected,getHighlights,mappings,stats);
+  }
+  const EMPTY_LIST = Object.freeze([]);
+  function scanLazySingleAtomChunk(fragments, startIdx, endIdx, targetContentKind, outerFilter, settings, branchScopes, compiled, buckets, selectedGroups, branchKind, scanned) {
+    const authorities = settings.authorities, hasBranchScopes = branchScopes.length > 0;
+    const highlightMode = branchKind === "highlights" ? "highlights" : undefined;
+    const atoms = compiled.atoms;
+    for (let index = startIdx; index < endIdx; index += 1) {
+      const fragment = fragments[index];
+      if ((fragment.contentKind || "law") !== targetContentKind) continue;
+      if (!authorities.has(fragment.authority)) continue;
+      if (outerFilter && !outerFilter(fragment)) continue;
+      if (hasBranchScopes && !branchScopes.every(scope => scopeMatches(fragment, scope))) continue;
+      scanned.fragmentsScanned += 1;
+      const hitCount = countSingleAtomMatches(fragment, compiled);
+      if (!hitCount) continue;
+      const bucketId = fragment.deepestBucketId || `${fragment.authority}\u0000${fragment.recordId}\u0000${fragment.deepestOccurrenceKey || (fragment.path.length ? fragment.occurrenceKeys[fragment.path.length - 1] : fragment.rootOccurrenceKey)}`;
+      let bucket = buckets.get(bucketId);
+      if (!bucket) {
+        bucket = occurrence.bucketFor(fragment, settings);
+        buckets.set(bucketId, bucket);
+      }
+      selectedGroups.push({ fragment, saved: EMPTY_LIST, hits: null, hitCount, compiled, atoms, grouped: false, bucket, evidence: EMPTY_LIST, settings, resultKind: branchKind, highlightMode });
+    }
   }
   function* evaluate(projection, ast, options) {
     if(ast.expression || options.plan?.expression) {
@@ -525,59 +647,90 @@
     for (const branch of plan.branches || []) {
       if (branch.kind === "notes") continue;
       const buckets = new Map();
+      if (!mergeBranches && !branch.highlightMode && !needsNotes && !needsHighlights && !has.length && !citationScopes.length && compiled.clauses.length === 1 && compiled.atoms.length === 1 && !compiled.atoms[0].phrase && compiled.atoms[0].mode !== "word") {
+        const targetContentKind = branch.kind === "annotations" ? "annotations" : "law";
+        const branchScopes = branch.scopes || [];
+        for (let startIdx = 0; startIdx < projection.fragments.length; startIdx += 1024) {
+          cancelled(options);
+          if (startIdx > 0) yield startIdx;
+          scanLazySingleAtomChunk(projection.fragments, startIdx, Math.min(projection.fragments.length, startIdx + 1024), targetContentKind, outerFilter, settings, branchScopes, compiled, buckets, selectedGroups, branch.kind, scanned);
+        }
+        cancelled(options);
+        continue;
+      }
+      const targetContentKind = branch.kind === "annotations" ? "annotations" : "law";
+      const branchScopes = branch.scopes || [], hasBranchScopes = branchScopes.length > 0;
+      const authorities = settings.authorities, isExactBranch = branch.highlightMode === "exact";
+      const hasCitations = citationScopes.length > 0, hasClauses = compiled.clauses.length > 0;
+      const singleClauseOnly = compiled.clauses.length === 1 && !hasCitations;
+      const commonDepth = compiled.clauses.length > 1 ? settings.commonDepths : null;
+      const emptySaved = [], emptyCitations = [];
       for (let index = 0; index < projection.fragments.length; index++) {
-        if ((index & 255) === 0) { cancelled(options); yield index; }
+        if ((index & (isExactBranch ? 255 : 1023)) === 0) { cancelled(options); yield index; }
         const fragment = projection.fragments[index];
+        if ((fragment.contentKind || "law") !== targetContentKind) continue;
+        if (!authorities.has(fragment.authority)) continue;
         if (outerFilter && !outerFilter(fragment))continue;
-        if (!settings.authorities.has(fragment.authority)) continue;
-        if ((fragment.contentKind || "law") !== (branch.kind === "annotations" ? "annotations" : "law")) continue;
-        if (!(branch.scopes || []).every(scope => scopeMatches(fragment, scope))) continue;
+        if (hasBranchScopes && !branchScopes.every(scope => scopeMatches(fragment, scope))) continue;
         scanned.fragmentsScanned++;
-        const saved = highlights?.get(fragment.id) || [], intervals = branch.highlightMode === "exact" ? mergeIntervals(saved) : [{ start: 0, end: fragment.text.length }];
-        if (!intervals.length) continue;
+        const saved = highlights?.get(fragment.id) || emptySaved;
+        const intervals = isExactBranch ? mergeIntervals(saved) : null;
+        if (isExactBranch && !intervals.length) continue;
         const note = needsNotes && (personal.notes || []).some(note => (note.coverageScopes || []).some(scope => scopeMatches(fragment, scope)) || (note.associations || []).some(association => !association.end && associationMatches(fragment, association)));
-        const hits = branch.highlightMode === "exact" ? exactMatches(fragment, compiled, saved) : indexedMatches(fragment, compiled);
-        const citationHits = [], citations = new Set();
-        for (const reference of citationScopes.length ? fragment.references || [] : []) {
-          if (branch.highlightMode === "exact") {
-            const rawCovered = mergeIntervals(saved.filter(range => range.selectedText === fragment.text.slice(range.start, range.end))).some(range => range.start <= reference.start && range.end >= reference.end);
-            const displayCovered = reference.displayText && saved.some(range => range.start <= reference.start && range.end >= reference.end && range.selectedText.includes(reference.displayText));
-            if (!rawCovered && !displayCovered) continue;
+        const hits = isExactBranch ? exactMatches(fragment, compiled, saved) : indexedMatches(fragment, compiled);
+        let citationHits = emptyCitations, citations = null;
+        if (hasCitations && fragment.references?.length) {
+          citationHits = [];
+          citations = new Set();
+          for (const reference of fragment.references) {
+            if (isExactBranch) {
+              const rawCovered = mergeIntervals(saved.filter(range => range.selectedText === fragment.text.slice(range.start, range.end))).some(range => range.start <= reference.start && range.end >= reference.end);
+              const displayCovered = reference.displayText && saved.some(range => range.start <= reference.start && range.end >= reference.end && range.selectedText.includes(reference.displayText));
+              if (!rawCovered && !displayCovered) continue;
+            }
+            let matches = false;
+            for (let groupIndex = 0; groupIndex < citationScopes.length; groupIndex++) {
+              if (citationScopes[groupIndex].some(scope => referenceMatches(reference, scope))) { citations.add(groupIndex); matches = true; }
+            }
+            if (matches) citationHits.push({ start: reference.start, end: reference.end });
           }
-          let matches = false;
-          for (let groupIndex = 0; groupIndex < citationScopes.length; groupIndex++) {
-            if (citationScopes[groupIndex].some(scope => referenceMatches(reference, scope))) { citations.add(groupIndex); matches = true; }
-          }
-          if (matches) citationHits.push({ start: reference.start, end: reference.end });
         }
         // Retain evidence-only fragments for Common/has/highlight presence, but
         // ordinary word searches need no bucket for an unrelated fragment.
-        if ((compiled.clauses.length || citationScopes.length) && !hits.length && !citationHits.length && !saved.length && !note) continue;
-        const commonDepth=compiled.clauses.length>1 ? settings.commonDepths[fragment.authority] : Infinity;
-        for(let depth=fragment.path.length;depth>=Math.min(commonDepth,fragment.path.length);depth--) {
+        if ((hasClauses || hasCitations) && !hits.length && !citationHits.length && !saved.length && !note) continue;
+        const minDepth = commonDepth ? commonDepth[fragment.authority] : Infinity;
+        const effectiveIntervals = intervals || [{ start: 0, end: fragment.text.length }];
+        for(let depth=fragment.path.length;depth>=Math.min(minDepth,fragment.path.length);depth--) {
         const occurrenceKey=depth===fragment.path.length ? fragment.deepestOccurrenceKey || (depth?fragment.occurrenceKeys[depth-1]:fragment.rootOccurrenceKey) : depth?fragment.occurrenceKeys[depth-1]:fragment.rootOccurrenceKey;
-        const bucketId=`${branch.kind}:${fragment.authority}\u0000${fragment.recordId}\u0000${occurrenceKey}`;
+        const bucketId=depth===fragment.path.length && fragment.deepestBucketId ? `${branch.kind}:${fragment.deepestBucketId}` : `${branch.kind}:${fragment.authority}\u0000${fragment.recordId}\u0000${occurrenceKey}`;
         let bucket = buckets.get(bucketId);
-        if (!bucket) { const descriptor=descriptorFor(fragment,atDepth(fragment.authority,depth===fragment.path.length?Infinity:depth));bucket = { ...descriptor, items: [], clauses: new Set(), citations: new Set(), highlighted: false, note: false }; buckets.set(bucketId, bucket); }
+        if (!bucket) {
+          const descriptor=depth===fragment.path.length && settings.commonDepths[fragment.authority]===Infinity ? occurrence.bucketFor(fragment,settings) : descriptorFor(fragment,atDepth(fragment.authority,depth===fragment.path.length?Infinity:depth));
+          bucket = { ...descriptor, items: [], clauses: singleClauseOnly ? null : new Set(), singleMatched: false, citations: hasCitations ? new Set() : null, highlighted: false, note: false };
+          buckets.set(bucketId, bucket);
+        }
         bucket.highlighted ||= saved.length > 0;
         bucket.note ||= note;
-        for (const hit of hits) for (const clause of hit.clauses) bucket.clauses.add(clause);
-        for (const groupIndex of citations) bucket.citations.add(groupIndex);
-        bucket.items.push({ fragment, saved, hits, citationHits, intervals });
+        if (singleClauseOnly) { if (hits.length) bucket.singleMatched = true; }
+        else for (const hit of hits) for (const clause of hit.clauses) bucket.clauses.add(clause);
+        if (bucket.citations && citations) for (const groupIndex of citations) bucket.citations.add(groupIndex);
+        bucket.items.push({ fragment, saved, hits, citationHits, intervals: effectiveIntervals });
         }
       }
       let bucketIndex = 0;
       const qualified=new Map();
       for (const bucket of compiled.clauses.length>1 && Object.values(settings.commonDepths).some(depth=>depth!==Infinity) ? [...buckets.values()].sort((a,b)=>b.path.length-a.path.length || a.firstSourceOrder-b.firstSourceOrder) : buckets.values()) {
         if ((bucketIndex++ & 255) === 0) { cancelled(options); yield bucketIndex; }
-        if (bucket.clauses.size < compiled.clauses.length || bucket.citations.size < (plan.citationScopes || []).length) continue;
+        const matchedClauses = bucket.clauses ? bucket.clauses.size : (bucket.singleMatched ? 1 : 0);
+        const matchedCitations = bucket.citations ? bucket.citations.size : 0;
+        if (matchedClauses < compiled.clauses.length || matchedCitations < (plan.citationScopes || []).length) continue;
         if (branch.highlightMode && !bucket.highlighted) continue;
         const recordKey=`${bucket.authority}:${bucket.recordId}`;
         if(compiled.clauses.length>1 && settings.commonDepths[bucket.authority]!==Infinity && (qualified.get(recordKey) || []).some(path=>prefix(path,bucket.path)))continue;
         if (!(ast.has || []).every(clause => clause.kinds.some(kind => kind === "notes" ? bucket.note : bucket.highlighted))) continue;
         if(!qualified.has(recordKey))qualified.set(recordKey,[]);qualified.get(recordKey).push(bucket.path);
         const needsWitnesses = compiled.clauses.length > 1 || (compiled.clauses.length && citationScopes.length);
-        const evidence = needsWitnesses ? bucket.items.flatMap(item => item.hits.map(hit => ({ fragment: item.fragment, saved: item.saved, hit }))) : [];
+        const evidence = needsWitnesses ? bucket.items.flatMap(item => (item.hits || []).map(hit => ({ fragment: item.fragment, saved: item.saved, hit }))) : [];
         const bare = !citationScopes.length && !compiled.clauses.length && branch.highlightMode !== "exact";
         for (const item of bare ? bucket.items.slice(0, 1) : bucket.items) {
           const hits = citationScopes.length ? [...new Map(item.citationHits.map(hit => [`${hit.start}:${hit.end}`, hit])).values()]
@@ -585,7 +738,8 @@
             : branch.highlightMode === "exact" ? item.intervals.map(range => ({ ...range, match: false }))
             : [{ start: 0, end: Math.min(200, item.fragment.text.length), match: false }];
           if (!hits.length) continue;
-          const group = { ...item, atoms:compiled.atoms,grouped:compiled.clauses.length>1, hits: [...hits].sort((a, b) => a.start - b.start), bucket, evidence, settings, resultKind: branch.kind, highlightMode: branch.highlightMode };
+          const orderedHits = compiled.atoms.length === 1 && !citationScopes.length ? hits : [...hits].sort((a, b) => a.start - b.start);
+          const group = { ...item, atoms:compiled.atoms,grouped:compiled.clauses.length>1, hits: orderedHits, bucket, evidence, settings, resultKind: branch.kind, highlightMode: branch.highlightMode };
           if (!mergeBranches) { selectedGroups.push(group); continue; }
           for (const hit of group.hits) {
             const identity = sourceHit(item.fragment, hit, mappings);
@@ -597,33 +751,122 @@
     }
     // Keep matching positions grouped by fragment. Large result sets need counts
     // and hierarchy totals now; individual UI rows are allocated only on demand.
-    const all = (mergeBranches ? [...selectedRows.values()] : selectedGroups).sort((a, b) => a.fragment.sourceOrder - b.fragment.sourceOrder || sourceHit(a.fragment, a.hits[0], mappings).start - sourceHit(b.fragment, b.hits[0], mappings).start);
+    const rawGroups = mergeBranches ? [...selectedRows.values()] : selectedGroups;
+    let alreadySorted = !mergeBranches;
+      if (alreadySorted) {
+      for (let i = 1; i < rawGroups.length; i += 1) {
+        if (rawGroups[i].fragment.sourceOrder < rawGroups[i - 1].fragment.sourceOrder ||
+            (rawGroups[i].fragment.sourceOrder === rawGroups[i - 1].fragment.sourceOrder &&
+             rawGroups[i].hits && rawGroups[i - 1].hits &&
+             sourceHit(rawGroups[i].fragment, rawGroups[i].hits[0], mappings).start < sourceHit(rawGroups[i - 1].fragment, rawGroups[i - 1].hits[0], mappings).start)) {
+          alreadySorted = false;
+          break;
+        }
+      }
+    }
+    const all = alreadySorted ? rawGroups : rawGroups.sort((a, b) => a.fragment.sourceOrder - b.fragment.sourceOrder || sourceHit(a.fragment, (a.hits ||= indexedMatches(a.fragment, a.compiled))[0], mappings).start - sourceHit(b.fragment, (b.hits ||= indexedMatches(b.fragment, b.compiled))[0], mappings).start);
     return materializedResult(projection, all, getHighlights, mappings, scanned);
+  }
+  function withoutContainedMatches(fragment, hits, mappings) {
+    const textHits=hits.filter(hit=>Number.isInteger(hit.atomIndex));
+    if(textHits.length<2 || new Set(textHits.map(hit=>hit.atomIndex)).size<2)return hits;
+    // Compare existing spans. For mixed coordinates, count normalized text up
+    // to each phrase end in one forward pass instead of mapping every character.
+    const mixed=textHits.some(hit=>hit.normalized)&&textHits.some(hit=>!hit.normalized);
+    const rawHits=mixed ? textHits.filter(hit=>!hit.normalized) : [];
+    const normalizedSpans=new Map();
+    const stableBoundaries=mixed && rawHits.every(hit=>{
+      const edges=fragment.text.slice(hit.start,hit.end).match(/^[\s\S]|[\s\S]$/gu);
+      return edges?.length && edges.every(edge=>/^[\p{L}\p{N}]+$/u.test(edge.normalize("NFKD").toLowerCase().replace(/\p{M}+/gu,"")));
+    });
+    if(stableBoundaries) {
+      let previousEnd=0, normalizedEnd=0;
+      for(const hit of rawHits.sort((a,b)=>a.end-b.end)) {
+        // The sentinel preserves a separator after the preceding letter; trim
+        // would otherwise discard it when normalizing the next piece alone.
+        normalizedEnd+=normalize((previousEnd ? "x" : "")+fragment.text.slice(previousEnd,hit.end)).length-(previousEnd ? 1 : 0);
+        normalizedSpans.set(hit,{start:normalizedEnd-normalize(fragment.text.slice(hit.start,hit.end)).length,end:normalizedEnd});
+        previousEnd=hit.end;
+      }
+    }
+    const ordered=textHits.map(hit=>({hit,span:stableBoundaries ? normalizedSpans.get(hit) || hit : mixed ? sourceHit(fragment,hit,mappings) : hit})).sort((a,b)=>a.span.start-b.span.start || b.span.end-a.span.end);
+    const hidden=new Set();
+    let covering=null;
+    for(const {hit,span} of ordered) {
+      if(covering && span.end<=covering.end && (span.start>covering.start || span.end<covering.end))hidden.add(hit);
+      if(!covering || span.end>covering.end)covering=span;
+    }
+    return hidden.size ? hits.filter(hit=>!hidden.has(hit)) : hits;
   }
   function materializedResult(projection, all, getHighlights, mappings, stats) {
     const sectionMap = new Map(), hierarchy = new Map(), groupMap = new Map();
     let totalOccurrences = 0;
-    for (const item of all) {
-      const count = item.hits.length;
+    let lastBranch = null, pendingBranchCount = 0;
+    const flushBranch = () => {
+      if (!lastBranch || !pendingBranchCount) return;
+      for (let b = 0; b < lastBranch.length; b += 1) {
+        const hierarchyId = lastBranch[b];
+        let entry = hierarchy.get(hierarchyId);
+        if (!entry) {
+          const node = projection.hierarchyById.get(hierarchyId);
+          if (!node) continue;
+          entry = { ...node, totalOccurrences: 0 };
+          hierarchy.set(hierarchyId, entry);
+        }
+        entry.totalOccurrences += pendingBranchCount;
+      }
+      pendingBranchCount = 0;
+    };
+    let lastSecRecordId = "", lastSecLeafId = "", lastSecAuth = "", lastSection = null;
+    let lastBucketObj = null, lastGroupObj = null;
+    for (let idx = 0; idx < all.length; idx += 1) {
+      const item = all[idx];
+      // Keep complete evidence for boolean qualification; suppress only the
+      // displayed occurrences, before computing counts and lazy page offsets.
+      if(item.settings.suppressContainedMatches!==false && item.atoms?.length>1)item.hits=withoutContainedMatches(item.fragment,item.hits,mappings);
+      const count = item.hits ? item.hits.length : item.hitCount;
       totalOccurrences += count;
       const fragment = item.fragment, branch = item.bucket.hierarchyIds || fragment.hierarchyIds;
-      const id = `${fragment.authority}:${fragment.recordId}:${branch.at(-1)}`;
-      let section = sectionMap.get(id);
-      if (!section) {
-        section = { id, authority: fragment.authority, recordId: fragment.recordId, recordKind: fragment.recordKind, hierarchyId: branch.at(-1), hierarchyIds: branch, citation: item.bucket.sectionCitation, heading: fragment.heading, firstSourceOrder: fragment.sourceOrder, totalOccurrences: 0, entries: [] };
-        sectionMap.set(id, section);
+      const leafId = branch[branch.length - 1];
+      let section;
+      if (lastSection && fragment.recordId === lastSecRecordId && leafId === lastSecLeafId && fragment.authority === lastSecAuth) {
+        section = lastSection;
+      } else {
+        const id = `${fragment.authority}:${fragment.recordId}:${leafId}`;
+        section = sectionMap.get(id);
+        if (!section) {
+          section = { id, authority: fragment.authority, recordId: fragment.recordId, recordKind: fragment.recordKind, hierarchyId: leafId, hierarchyIds: branch, citation: item.bucket.sectionCitation, heading: fragment.heading, firstSourceOrder: fragment.sourceOrder, totalOccurrences: 0, entries: [] };
+          sectionMap.set(id, section);
+        }
+        lastSecRecordId = fragment.recordId;
+        lastSecLeafId = leafId;
+        lastSecAuth = fragment.authority;
+        lastSection = section;
       }
-      let group=groupMap.get(item.bucket.id);
-      if(!group){group={id:item.bucket.id,path:item.bucket.path,citation:item.bucket.citation,readerCommand:item.bucket.citation,recordId:fragment.recordId,authority:fragment.authority,totalOccurrences:0,count:0,firstSourceOrder:fragment.sourceOrder};groupMap.set(group.id,group);(section.groups ||= []).push(group);}
+      let group;
+      if (item.bucket === lastBucketObj) {
+        group = lastGroupObj;
+      } else {
+        group = groupMap.get(item.bucket.id);
+        if (!group) {
+          group = { id: item.bucket.id, path: item.bucket.path, citation: item.bucket.citation, readerCommand: item.bucket.citation, recordId: fragment.recordId, authority: fragment.authority, totalOccurrences: 0, count: 0, firstSourceOrder: fragment.sourceOrder };
+          groupMap.set(group.id, group);
+          (section.groups ||= []).push(group);
+        }
+        lastBucketObj = item.bucket;
+        lastGroupObj = group;
+      }
       group.totalOccurrences+=count;group.count+=count;
       section.entries.push(item); section.totalOccurrences += count;
-      for (const hierarchyId of branch) {
-        const node = projection.hierarchyById.get(hierarchyId);
-        if (!node) continue;
-        const entry = hierarchy.get(hierarchyId) || { ...node, totalOccurrences: 0 };
-        entry.totalOccurrences += count; hierarchy.set(hierarchyId, entry);
+      if (branch === lastBranch) {
+        pendingBranchCount += count;
+      } else {
+        flushBranch();
+        lastBranch = branch;
+        pendingBranchCount = count;
       }
     }
+    flushBranch();
     const sections = [...sectionMap.values()];
     return {
       buckets:[...groupMap.values()], options:all[0]?.settings || {}, sections: sections.map(({ entries, ...section }) => ({...section,bucketIds:section.groups?.map(group=>group.id) || [],totalGroups:section.groups?.length || 0})), hierarchy: [...hierarchy.values()], totalOccurrences, totalGroups:groupMap.size, grouped:all.some(item=>item.grouped), stats,
@@ -634,8 +877,12 @@
         const page = [];
         let offset = 0;
         for (const group of source) {
-          const end = offset + group.hits.length;
-          if (end > start) for (const hit of group.hits.slice(Math.max(0, start - offset), Math.max(0, Math.min(group.hits.length, start + limit - offset)))) page.push({ ...group, hit });
+          const groupCount = group.hits ? group.hits.length : group.hitCount;
+          const end = offset + groupCount;
+          if (end > start) {
+            const groupHits = group.hits || (group.hits = indexedMatches(group.fragment, group.compiled));
+            for (const hit of groupHits.slice(Math.max(0, start - offset), Math.max(0, Math.min(groupHits.length, start + limit - offset)))) page.push({ ...group, hit });
+          }
           offset = end;
           if (offset >= start + limit) break;
         }
@@ -677,7 +924,7 @@
     const iterator = evaluate(projection, ast, options); let step, slice = Date.now();
     do {
       step = iterator.next();
-      if (!step.done && Date.now() - slice > (options.sliceMs || 8)) { await new Promise(resolve => setTimeout(resolve, 0)); cancelled(options); slice = Date.now(); }
+      if (!step.done && Date.now() - slice > (options.sliceMs || 8)) { await (typeof setTimeout === "function" ? new Promise(resolve => setTimeout(resolve, 0)) : Promise.resolve()); cancelled(options); slice = Date.now(); }
     } while (!step.done);
     return step.value;
   }

@@ -1,0 +1,426 @@
+{
+  "schemaVersion": 1,
+  "detectorVersion": "time-v1",
+  "reviewedAt": "2026-12-31",
+  "description": "Audited manual time-period and fixed-date resolutions for irregular legal passages (anaphoric half-time references, official source OCR/spelling typos, and truncated amendment-diff quotes) where generalizing the deterministic parser would degrade precision or performance. Every entry is guarded by sourceTextSha256, non-overlap checks, and exact span text verification at build time.",
+  "resolutions": [
+    {
+      "id": "usc-1427-a-half-of-that-time",
+      "citation": "INA 316(a)(1)",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1427-a",
+      "sourceField": "text",
+      "sourceTextSha256": "191e2e070e182edda8a01a3910c52ea07be1a5321377e2b09e3e2609dac66f41",
+      "action": "add",
+      "start": 463,
+      "end": 480,
+      "text": "half of that time",
+      "targets": [
+        "d|2.5|yr"
+      ],
+      "reason": "INA 316(a)(1) expresses the 30-month (2.5-year) naturalization physical-presence requirement anaphorically as 'at least half of that time' referring back to the preceding five-year residence period, whereas identical wording in 8 CFR 214.2(e)(23)(ii)(D) refers to an indefinite stay.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1430-a-half-of-that-time",
+      "citation": "INA 319(a)",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1430-a",
+      "sourceField": "text",
+      "sourceTextSha256": "c3545c804a4e3c14321c1ce48713387f4a59b47c927530f2fea792e0441c7a64",
+      "action": "add",
+      "start": 1066,
+      "end": 1083,
+      "text": "half of that time",
+      "targets": [
+        "d|1.5|yr"
+      ],
+      "reason": "INA 319(a) expresses the 18-month (1.5-year) marital-union naturalization physical-presence requirement anaphorically as 'at least half of that time' referring back to the preceding three-year residence period.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-211-july-1-dot-1929-typo",
+      "citation": "8 U.S.C. 211(b)",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-211",
+      "sourceField": "text",
+      "sourceTextSha256": "f752c1bd3db9bd61fe9a7a8d3be4e91e92247d9c6c09b48dc891dca30f3acbe6",
+      "action": "replace-span",
+      "start": 388,
+      "end": 400,
+      "text": "July 1. 1929",
+      "targets": [
+        "f|1929|1929"
+      ],
+      "reason": "Historical 1924 Act heading OCR prints a period instead of a comma in 'Annual quota for fiscal year beginning July 1. 1929', causing the recurring Month-Day scanner to capture yearless 'July 1' instead of fixed year 1929.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-411-than-five-years-typo",
+      "citation": "8 U.S.C. 411",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-411",
+      "sourceField": "text",
+      "sourceTextSha256": "1c62896851adc7b8db9f0d85f7e9be71e160ee225b4bafec149e5dc63a7b5ee4",
+      "action": "add",
+      "start": 554,
+      "end": 564,
+      "text": "five years",
+      "targets": [
+        "d|5|yr"
+      ],
+      "reason": "Historical 1946 U.S. Code OCR prints a hyphen directly between 'than' and 'five' ('imprisonment for not more than-five years'), preventing normal token boundary recognition of 'five'.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-723a-twoyear-typo",
+      "citation": "8 U.S.C. 723a",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-723a",
+      "sourceField": "text",
+      "sourceTextSha256": "b0c7be5199e7a1a04ac01e6e49866a3a77e8b31972858d2fe0828d5f09e6aa96",
+      "action": "add",
+      "start": 1073,
+      "end": 1080,
+      "text": "twoyear",
+      "targets": [
+        "d|2|yr"
+      ],
+      "reason": "Historical 1946 U.S. Code OCR omits the hyphen/space in 'during all of which twoyear period he has behaved as a person of good moral character'.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1101-note-5-child-age-quote-1",
+      "citation": "INA 101 note",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1101-note-5",
+      "sourceField": "text",
+      "sourceTextSha256": "aac92da9b6c0c8cdf6d632844ca336de36e72485f8ebb4b3a822e08e0ad38d3e",
+      "action": "suppress",
+      "start": 15526,
+      "end": 15534,
+      "text": "16 years",
+      "targets": [],
+      "reason": "Amendment note quotes Pub. L. 106-139 substituting '16 years...' for 'sixteen years' in INA 101(c)(1) ('under the age of 16 years'); 'age of' lies outside the quoted diff span.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1101-note-5-child-age-quote-2",
+      "citation": "INA 101 note",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1101-note-5",
+      "sourceField": "text",
+      "sourceTextSha256": "aac92da9b6c0c8cdf6d632844ca336de36e72485f8ebb4b3a822e08e0ad38d3e",
+      "action": "suppress",
+      "start": 15649,
+      "end": 15662,
+      "text": "sixteen years",
+      "targets": [],
+      "reason": "Paired prior child-age substring ('for \"sixteen years,\"') in the INA 101(c)(1) Pub. L. 106-139 amendment note.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1431-note-2-child-age-quote-1",
+      "citation": "INA 320 note",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1431-note-2",
+      "sourceField": "text",
+      "sourceTextSha256": "758b2cf70e7fc614cfb6d09a2a61a7b739140623fe8ac9caa102c1af5cb96252",
+      "action": "suppress",
+      "start": 2170,
+      "end": 2184,
+      "text": "eighteen years",
+      "targets": [],
+      "reason": "Amendment note quotes Pub. L. 95-417 substituting 'eighteen years' for 'sixteen years' in INA 320(a) child-age threshold ('under the age of eighteen years').",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1431-note-2-child-age-quote-2",
+      "citation": "INA 320 note",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1431-note-2",
+      "sourceField": "text",
+      "sourceTextSha256": "758b2cf70e7fc614cfb6d09a2a61a7b739140623fe8ac9caa102c1af5cb96252",
+      "action": "suppress",
+      "start": 2191,
+      "end": 2204,
+      "text": "sixteen years",
+      "targets": [],
+      "reason": "Paired prior child-age substring ('for \"sixteen years\"') in the INA 320(a) Pub. L. 95-417 amendment note.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1433-note-3-child-age-quote-1",
+      "citation": "INA 322 note",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1433-note-3",
+      "sourceField": "text",
+      "sourceTextSha256": "9d361eee87cf2e2bc5085235b4f28b5c5da4e0bb53d88d8f4054a189190b0ab8",
+      "action": "suppress",
+      "start": 1381,
+      "end": 1389,
+      "text": "16 years",
+      "targets": [],
+      "reason": "Amendment note quotes Pub. L. 106-139 substituting '16 years...' for '16 years' in former INA 322(a)(4) child-age threshold.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1433-note-3-child-age-quote-2",
+      "citation": "INA 322 note",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1433-note-3",
+      "sourceField": "text",
+      "sourceTextSha256": "9d361eee87cf2e2bc5085235b4f28b5c5da4e0bb53d88d8f4054a189190b0ab8",
+      "action": "suppress",
+      "start": 1525,
+      "end": 1533,
+      "text": "16 years",
+      "targets": [],
+      "reason": "Paired prior child-age substring ('for \"16 years\"') in the INA 322(a)(4) Pub. L. 106-139 amendment note.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1445-note-3-age-quote",
+      "citation": "INA 334 note",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1445-note-3",
+      "sourceField": "text",
+      "sourceTextSha256": "7f51839966d9902c23d29b0f54f00ed24930d6eb454da944595316bbdc5e309e",
+      "action": "suppress",
+      "start": 1482,
+      "end": 1496,
+      "text": "eighteen years",
+      "targets": [],
+      "reason": "Amendment note splits 'he shall have attained [the age of] eighteen years' across quotation boundaries in INA 334.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1365a-note-8-sense-of-congress-911",
+      "citation": "8 U.S.C. 1365a note",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1365a-note-8",
+      "sourceField": "text",
+      "sourceTextSha256": "c0bca250069701e32c875a6304e5d73da672a21810087df53581acf9f9ef93ef",
+      "action": "suppress",
+      "start": 398,
+      "end": 416,
+      "text": "September 11, 2001",
+      "targets": [],
+      "reason": "Sense of Congress preamble mentions 'the terrorist attacks perpetrated against the United States on September 11, 2001' as historical background rather than an operative statutory cutoff or effective date (unlike INA 329).",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1601-note-6-eo-14218-preamble-4-years",
+      "citation": "8 U.S.C. 1601 note (Ex. Ord. No. 14218)",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1601-note-6",
+      "sourceField": "text",
+      "sourceTextSha256": "ed973c9e53845fda4a03a53c6327befede6d5147ae7b873c3eba1a438446978c",
+      "action": "suppress",
+      "start": 1068,
+      "end": 1075,
+      "text": "4 years",
+      "targets": [],
+      "reason": "Executive Order 14218 Section 1 Purpose preamble uses 'Over the last 4 years, in particular, the prior administration...' as rhetorical background rather than a legal duration requirement.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1776-note-4-findings-911-1",
+      "citation": "8 U.S.C. 1776 note (Findings)",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1776-note-4",
+      "sourceField": "text",
+      "sourceTextSha256": "274c53f05797385d246b8a9cf3208a1bc2bab950bbe1a545b54c490049a548bf",
+      "action": "suppress",
+      "start": 916,
+      "end": 934,
+      "text": "September 11, 2001",
+      "targets": [],
+      "reason": "Non-operative historical background date ('Before September 11, 2001, no Federal agency systematically analyzed...') in Pub. L. 108-458 sec. 7201(a)(4) congressional findings.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "usc-1776-note-4-findings-911-2",
+      "citation": "8 U.S.C. 1776 note (Findings)",
+      "sourceArtifact": "sources/legal/raw/usc08@119-121.xml",
+      "sourceId": "usc-1776-note-4",
+      "sourceField": "text",
+      "sourceTextSha256": "274c53f05797385d246b8a9cf3208a1bc2bab950bbe1a545b54c490049a548bf",
+      "action": "suppress",
+      "start": 1826,
+      "end": 1844,
+      "text": "September 11, 2001",
+      "targets": [],
+      "reason": "Non-operative historical background date ('New insights into terrorist travel gained since September 11, 2001...') in Pub. L. 108-458 sec. 7201(a)(7) congressional findings.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-6:115.93-0-july-6-dot-2015-typo",
+      "citation": "6 CFR 115.93(a)",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-6/part-115/subpart-A/section-115.93",
+      "sourceId": "cfr-6:115.93-0",
+      "sourceField": "x",
+      "sourceTextSha256": "ac3718c1e6166dd3e7b658309accbb6698eb400b7d78375cf080d4c9914b0107",
+      "action": "replace-span",
+      "start": 45,
+      "end": 57,
+      "text": "July 6. 2015",
+      "targets": [
+        "f|2015|2015"
+      ],
+      "reason": "Official eCFR text prints a period instead of a comma after the day ('starting on July 6. 2015'); replace-span also suppresses the sub-span recurring 'July 6' match.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-8:103.39-5-between-circa-1944-and-may-1-1951",
+      "citation": "8 CFR 103.39(e)",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-103/subpart-D/section-103.39",
+      "sourceId": "cfr-8:103.39-5",
+      "sourceField": "x",
+      "sourceTextSha256": "c00e6da5201210affed5e4911c0287167fba56bd995c4c40da7d9e33e936c2bd",
+      "action": "replace-span",
+      "start": 479,
+      "end": 513,
+      "text": "between circa 1944 and May 1, 1951",
+      "targets": [
+        "f|1944|1951"
+      ],
+      "reason": "Intervening 'circa' before bare year 1944 in 'between circa 1944 and May 1, 1951' defines the historical A-file issuance window from 1944 through 1951.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-8:214.2-258-equivalent-of-an-academic-year",
+      "citation": "8 CFR 214.2(f)(5)(iv)",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-214/subpart-A/section-214.2",
+      "sourceId": "cfr-8:214.2-258",
+      "sourceField": "x",
+      "sourceTextSha256": "fee8ccd84ccb4158c58a652fc4e9f0ef53ec0734576df38c2614660edc349f24",
+      "action": "add",
+      "start": 475,
+      "end": 491,
+      "text": "an academic year",
+      "targets": [
+        "d|1|yr"
+      ],
+      "reason": "F-1 annual vacation prerequisite ('completed the equivalent of an academic year prior to taking the vacation') states a 1-year study duration requirement using indefinite article 'an' after 'equivalent of'.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-8:245a.4-20-july-2l-1984-typo",
+      "citation": "8 CFR 245a.4(b)(1)(i)",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-245a/subpart-A/section-245a.4",
+      "sourceId": "cfr-8:245a.4-20",
+      "sourceField": "x",
+      "sourceTextSha256": "4984ee9cd328810d6f12cb28b5c596b68345c175ad4fbe9226a9b07d08b487cb",
+      "action": "add",
+      "start": 140,
+      "end": 153,
+      "text": "July 2l, 1984",
+      "targets": [
+        "f|1984|1984"
+      ],
+      "reason": "Official eCFR text prints lowercase letter 'l' instead of digit '1' in the continuous-residence cutoff date 'July 2l, 1984' (July 21, 1984).",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-8:245a.4-102-july-2l-1984-typo",
+      "citation": "8 CFR 245a.4(b)(8)(i)(A)",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-245a/subpart-A/section-245a.4",
+      "sourceId": "cfr-8:245a.4-102",
+      "sourceField": "x",
+      "sourceTextSha256": "aaf31ac2f5f4698565e91c6eadb209f47f5f0f6272ee7b936c67e5325f049479",
+      "action": "add",
+      "start": 135,
+      "end": 148,
+      "text": "July 2l, 1984",
+      "targets": [
+        "f|1984|1984"
+      ],
+      "reason": "Official eCFR text prints lowercase letter 'l' instead of digit '1' in 'between July 2l, 1984, through the date the application for temporary resident status is filed'.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-20:416.2096-17-july-l-1982-typo",
+      "citation": "20 CFR 416.2096(c)(3)(i)(A)",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-20/part-416/subpart-T/section-416.2096",
+      "sourceId": "cfr-20:416.2096-17",
+      "sourceField": "x",
+      "sourceTextSha256": "b63d45cda4e33b6ec2ff7fe92d16af05dadcad47a3039d2a862b1203c1e07ac7",
+      "action": "replace-span",
+      "start": 173,
+      "end": 211,
+      "text": "July l, 1982 through December 31, 1982",
+      "targets": [
+        "f|1982|1982"
+      ],
+      "reason": "Official eCFR text prints lowercase letter 'l' instead of digit '1' in 'July l, 1982 through December 31, 1982'.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-20:656.17-36-no-more-that-180-days-typo",
+      "citation": "20 CFR 656.17(e)(2)",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-20/part-656/subpart-C/section-656.17",
+      "sourceId": "cfr-20:656.17-36",
+      "sourceField": "x",
+      "sourceTextSha256": "99f3aca45903aef3d4b6a29ad9d3fcf2ded76c87278662958957e724328d66e5",
+      "action": "replace-span",
+      "start": 243,
+      "end": 285,
+      "text": "at least 30 days but no more that 180 days",
+      "targets": [
+        "r|30|d|180|d|3"
+      ],
+      "reason": "Official eCFR text prints 'no more that 180 days' instead of 'no more than 180 days' for the PERM recruitment window.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-22:62.31-48-forth-eight-hours-typo",
+      "citation": "22 CFR 62.31(i)(4)",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-22/part-62/subpart-B/section-62.31",
+      "sourceId": "cfr-22:62.31-48",
+      "sourceField": "x",
+      "sourceTextSha256": "d20594c9fe98433ce4a31f142844a407a02d4bfb5d33b9715ccac85736a89cd2",
+      "action": "add",
+      "start": 134,
+      "end": 151,
+      "text": "forth-eight hours",
+      "targets": [
+        "d|48|hr"
+      ],
+      "reason": "Official eCFR text misspells 'forty-eight hours' as 'forth-eight hours' ('contacts the host family and au pair within forth-eight hours of the au pair's arrival').",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-45:50.5-2-than12-months-typo",
+      "citation": "45 CFR 50.5(b)",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-45/part-50/section-50.5",
+      "sourceId": "cfr-45:50.5-2",
+      "sourceField": "x",
+      "sourceTextSha256": "dd1fcc4b0324b74dacc7e6bc884a36d092bdf77cd42e2133300e445b8d11ddcf",
+      "action": "add",
+      "start": 170,
+      "end": 179,
+      "text": "12 months",
+      "targets": [
+        "d|12|mo"
+      ],
+      "reason": "Official eCFR text omits the space in 'no more than12 months before the date of commencement'.",
+      "reviewedAt": "2026-12-31"
+    },
+    {
+      "id": "cfr-31:597.407-0-palestinian-elections-background",
+      "citation": "31 CFR 597.407",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-31/subtitle-B/chapter-V/part-597/subpart-D/section-597.407",
+      "sourceId": "cfr-31:597.407-0",
+      "sourceField": "x",
+      "sourceTextSha256": "3e3733fe68c8a7f697ca567dcdd237db6475a7be5482e7836b41db269b23ea28",
+      "action": "suppress",
+      "start": 14,
+      "end": 26,
+      "text": "January 2006",
+      "targets": [],
+      "reason": "Historical narrative reference ('Following the January 2006 Palestinian elections') explaining background context rather than setting a blocking effective date or deadline.",
+      "reviewedAt": "2026-12-31"
+    }
+  ]
+}

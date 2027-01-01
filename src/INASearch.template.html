@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src data:; connect-src https://www.ecfr.gov; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' 'self'; worker-src blob: 'self'; style-src 'unsafe-inline'; img-src data: https://www.ecfr.gov https://images.federalregister.gov; connect-src 'self' https://www.ecfr.gov https://inasearch.pages.dev; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>INASearch</title>
   <!-- INA_SEARCH_BUILD_DATA_START -->
   <script id="inaSearchBuildData" type="application/json">{"variant":"template","instanceId":"template"}</script>
@@ -43,6 +43,12 @@
   <!-- INA_SEARCH_ANNOTATIONS_RUNTIME_START -->
   <script id="inaSearchAnnotationsRuntime"></script>
   <!-- INA_SEARCH_ANNOTATIONS_RUNTIME_END -->
+  <!-- INA_SEARCH_TIME_RUNTIME_START -->
+  <script id="inaSearchTimeRuntime"></script>
+  <!-- INA_SEARCH_TIME_RUNTIME_END -->
+  <!-- INA_SEARCH_CORPUS_CATALOG_RUNTIME_START -->
+  <script id="inaSearchCorpusCatalogRuntime"></script>
+  <!-- INA_SEARCH_CORPUS_CATALOG_RUNTIME_END -->
   <!-- INA_SEARCH_COMMAND_RUNTIME_START -->
   <script id="inaSearchCommandRuntime"></script>
   <!-- INA_SEARCH_COMMAND_RUNTIME_END -->
@@ -70,9 +76,6 @@
   <!-- INA_SEARCH_CFR_HIERARCHY_RUNTIME_START -->
   <script id="inaSearchCfrHierarchyRuntime"></script>
   <!-- INA_SEARCH_CFR_HIERARCHY_RUNTIME_END -->
-  <!-- INA_SEARCH_UPDATER_RUNTIME_START -->
-  <script id="inaSearchUpdaterRuntime"></script>
-  <!-- INA_SEARCH_UPDATER_RUNTIME_END -->
   <script>
     window.INA_SEARCH_LOAD_ERRORS = { corpus: false, profile: false, build: false, corpusMessage: "", dataMessages: {} };
     window.INA_SEARCH_PERFORMANCE = [];
@@ -163,8 +166,46 @@
         return null;
       }
     };
+    if (window.INA_SEARCH_BUILD?.variant === "hosted" && location.protocol === "https:" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
     const startupManifest = window.INA_SEARCH_CORPUS_MANIFEST;
     const recoverINASearchCorpus = async () => {
+      const modularSelection = await globalThis.INASearchStorage?.loadModularSelection?.().catch(() => null);
+      if (modularSelection) {
+        const assembled = await globalThis.INASearchStartup?.assembleCachedModularCorpus?.(modularSelection).catch(() => null);
+        if (assembled) {
+          window.INA_SEARCH_CORPUS_LOAD_SOURCE = "modular-shards";
+          window.INA_SEARCH_MODULAR_SELECTION = modularSelection;
+          window.INA_SEARCH_ACTIVE_CORPUS_RECORD = null;
+          window.INA_SEARCH_CORPUS_FULLY_LOADED = true;
+          window.INA_SEARCH_CORPUS_COMPLETE = Promise.resolve(assembled);
+          window.INA_SEARCH_CORPUS_READY = Promise.resolve(assembled);
+          window.INA_SEARCH_LOAD_ERRORS.corpus = false;
+          window.INA_SEARCH_LOAD_ERRORS.corpusMessage = "";
+          return assembled;
+        }
+      }
+      if (window.INA_SEARCH_BUILD?.deliveryMode === "modular-brotli") {
+        try {
+          const bootstrapped = await globalThis.INASearchStartup.bootstrapHostedDefaultCorpus(window.INA_SEARCH_BUILD.corpusBaseUrl || "./corpus");
+          if (bootstrapped?.corpus) {
+            window.INA_SEARCH_CORPUS_LOAD_SOURCE = "modular-shards";
+            window.INA_SEARCH_MODULAR_SELECTION = bootstrapped.selection;
+            window.INA_SEARCH_CORPUS_CATALOG = bootstrapped.catalog;
+            window.INA_SEARCH_CORPUS_FULLY_LOADED = true;
+            window.INA_SEARCH_CORPUS_COMPLETE = Promise.resolve(bootstrapped.corpus);
+            window.INA_SEARCH_CORPUS_READY = Promise.resolve(bootstrapped.corpus);
+            window.INA_SEARCH_LOAD_ERRORS.corpus = false;
+            window.INA_SEARCH_LOAD_ERRORS.corpusMessage = "";
+            return bootstrapped.corpus;
+          }
+        } catch (error) {
+          window.INA_SEARCH_LOAD_ERRORS.corpus = true;
+          window.INA_SEARCH_LOAD_ERRORS.corpusMessage = error?.message || String(error);
+          return null;
+        }
+      }
       const cached = await globalThis.INASearchStorage.loadActiveCorpus({ corpusSchemaVersion: startupManifest?.corpusSchemaVersion, minimumVersion: startupManifest?.corpusVersion }).catch(() => null);
       let recovered;
       if (cached && cached.corpus.cfr?.structureRevision === globalThis.INASearchCfrHierarchy.revision) {
@@ -205,6 +246,33 @@
         const snapshot = await window.INA_SEARCH_STARTUP_SNAPSHOT_READY;
         window.INA_SEARCH_STARTUP_SNAPSHOT = snapshot;
         markINASearchPerformance("storage-snapshot", { available: snapshot.available });
+        if (snapshot.modularSelection) {
+          const assembled = await globalThis.INASearchStartup?.assembleCachedModularCorpus?.(snapshot.modularSelection).catch(() => null);
+          if (assembled) {
+            window.INA_SEARCH_CORPUS_LOAD_SOURCE = "modular-shards";
+            window.INA_SEARCH_MODULAR_SELECTION = snapshot.modularSelection;
+            window.INA_SEARCH_ACTIVE_CORPUS_RECORD = null;
+            window.INA_SEARCH_CONTINUE_LOADING = null;
+            window.INA_SEARCH_OPENING_REQUIRES_FULL_CORPUS = false;
+            window.INA_SEARCH_CORPUS_FULLY_LOADED = true;
+            window.INA_SEARCH_CORPUS_COMPLETE = Promise.resolve(assembled);
+            markINASearchPerformance("corpus-ready", { source: "modular-shards" });
+            return assembled;
+          }
+        }
+        if (window.INA_SEARCH_BUILD?.deliveryMode === "modular-brotli") {
+          const bootstrapped = await globalThis.INASearchStartup.bootstrapHostedDefaultCorpus(window.INA_SEARCH_BUILD.corpusBaseUrl || "./corpus");
+          window.INA_SEARCH_CORPUS_LOAD_SOURCE = "modular-shards";
+          window.INA_SEARCH_MODULAR_SELECTION = bootstrapped.selection;
+          window.INA_SEARCH_CORPUS_CATALOG = bootstrapped.catalog;
+          window.INA_SEARCH_ACTIVE_CORPUS_RECORD = null;
+          window.INA_SEARCH_CONTINUE_LOADING = null;
+          window.INA_SEARCH_OPENING_REQUIRES_FULL_CORPUS = false;
+          window.INA_SEARCH_CORPUS_FULLY_LOADED = true;
+          window.INA_SEARCH_CORPUS_COMPLETE = Promise.resolve(bootstrapped.corpus);
+          markINASearchPerformance("corpus-ready", { source: "modular-shards-bootstrap" });
+          return bootstrapped.corpus;
+        }
         const cached = snapshot.corpus;
         if (cached?.corpus && cached.corpus.cfr?.structureRevision === globalThis.INASearchCfrHierarchy.revision) {
           window.INA_SEARCH_CORPUS_LOAD_SOURCE = cached.slot === "previous" ? "indexeddb-previous" : "indexeddb";
@@ -1215,6 +1283,49 @@
     .legal-reader-heading .detail-heading-actions { margin-left: auto; align-self: flex-start; align-items: center; min-height: calc(clamp(23px, 3vw, 32px) * 1.17); }
     .detail-heading-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 0; }
     .detail-heading-actions .button { min-height: 30px; padding: 4px 8px; font-size: 11px; white-space: nowrap; }
+    .corpus-tier-badge { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 24px; border-radius: 6px; padding: 3px 8px; font: 800 10.5px/1.1 var(--sans); white-space: nowrap; }
+    .corpus-tier-badge.core { border: 1px solid color-mix(in srgb, var(--success) 52%, var(--line)); background: var(--success-soft); color: var(--success); }
+    .corpus-tier-badge.extended { border: 1px solid color-mix(in srgb, var(--warning) 58%, var(--line)); background: var(--warning-soft); color: var(--warning); cursor: help; }
+    .detail-heading-actions .corpus-tier-badge.extended { min-height: 30px; border-radius: 8px; padding: 4px 8px; font-size: 11px; }
+    .corpus-tier-badge .hover-tooltip { position: absolute; top: calc(100% + 6px); right: 0; z-index: 35; width: 295px; border: 1px solid color-mix(in srgb, var(--warning) 65%, var(--line)); border-radius: 8px; padding: 8px 10px; background: var(--warning-soft); color: var(--ink); box-shadow: var(--shadow); font: 600 11px/1.42 var(--sans); white-space: normal; text-align: left; visibility: hidden; opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+    .corpus-tier-badge.extended:hover .hover-tooltip, .corpus-tier-badge.extended:focus-visible .hover-tooltip { visibility: visible; opacity: 1; }
+    .corpus-settings-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .corpus-settings-meta { color: var(--muted); font: 600 11px/1.3 var(--mono); }
+    .corpus-table-scroll { overflow: visible; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+    .corpus-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .corpus-table th { padding: 6px 8px; border-bottom: 2px solid var(--line); color: var(--muted); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; text-align: left; white-space: nowrap; }
+    .corpus-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    .corpus-table tr:last-child td { border-bottom: 0; }
+    .corpus-table th.num, .corpus-table td.num { text-align: right; font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+    .corpus-rule-input { width: 100%; min-width: 125px; height: 28px; padding: 0 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); color: var(--ink); font: 700 11.5px/1 var(--mono); }
+    .corpus-rule-input.negated { color: var(--danger); }
+    .corpus-rule-input.invalid { border-color: var(--danger); }
+    .corpus-delta-pos { color: var(--success); font-weight: 700; }
+    .corpus-delta-neg { color: var(--danger); font-weight: 700; }
+    .corpus-row-btn { border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; background: var(--panel); color: var(--muted); font: 700 11px/1.1 var(--sans); cursor: pointer; }
+    .corpus-row-btn:hover { border-color: var(--blue); color: var(--navy); }
+    .corpus-expanded-subrow td { background: var(--canvas); padding: 7px 10px 8px 24px; font-size: 11px; }
+    .corpus-part-match-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 10px; margin-top: 2px; }
+    .corpus-part-match-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 0; border-bottom: 1px dashed var(--line); font-family: var(--mono); font-size: 10.5px; }
+    .corpus-settings-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+    .corpus-settings-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .contact-developers-popover { position: fixed; z-index: 48; width: min(390px, calc(100vw - 20px)); border: 1px solid var(--line); border-radius: 11px; background: var(--panel); color: var(--ink); font-family: var(--sans); box-shadow: var(--shadow); }
+    .contact-developers-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+    .contact-developers-head h3 { margin: 0; color: var(--navy); font-size: 15px; }
+    .contact-developers-body { display: grid; gap: 10px; padding: 12px 14px; }
+    .contact-checkbox-row { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12.5px; font-weight: 700; color: var(--ink); }
+    .contact-checkbox-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+    .contact-checkbox-row input { width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
+    .contact-field-group { display: grid; gap: 4px; }
+    .contact-field-label { font-size: 12px; font-weight: 750; color: var(--navy); }
+    .contact-field-input, .contact-field-textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); font: 400 12.5px/1.4 var(--sans); }
+    .contact-field-input::placeholder, .contact-field-textarea::placeholder { color: color-mix(in srgb, var(--muted) 72%, transparent); }
+    .contact-field-textarea { min-height: 82px; resize: vertical; }
+    .contact-hp-field { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .contact-developers-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+    .contact-developers-feedback { margin: 0; font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+    .contact-developers-feedback.error { color: var(--danger); }
+    .contact-developers-feedback.success { color: var(--success); }
     .detail-subtitle { margin: 7px 0 0; color: var(--muted); font-family: var(--mono); font-size: 13px; }
     .detail-content > blockquote { margin: 16px 0; border-left: 4px solid var(--blue); padding: 10px 13px; color: var(--muted); background: var(--canvas); white-space: pre-wrap; }
     .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 17px 0; }
@@ -1368,7 +1479,7 @@
     .legal-reference-preview .citation-display-ina { color: var(--warning); background: color-mix(in srgb, var(--warning-soft) 72%, transparent); }
     .statute-citation-link.citation-display-ina:hover { color: var(--warning); background: var(--warning-soft); }
     .statute-citation-link.citation-display-ina:focus-visible { outline-color: var(--warning); }
-    .legal-reference-link.reference-unavailable { text-decoration-style: dotted; }
+    .legal-reference-link.reference-unavailable { text-decoration-style: dotted; cursor: help; }
     .legal-reference-link.reference-official-only { text-decoration-style: dashed; }
     .statute-citation-link.reference-repealed, .statute-citation-link.reference-omitted { color: #b42318; background: color-mix(in srgb, #b42318 8%, transparent); text-decoration-color: currentColor; }
     .statute-citation-link.reference-repealed:hover, .statute-citation-link.reference-omitted:hover { color: #7a1710; background: color-mix(in srgb, #b42318 14%, transparent); }
@@ -1758,7 +1869,7 @@
     .profile-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
     .profile-bar strong { margin-right: auto; color: var(--navy); font-size: 13px; }
 
-    .saving-dialog { width: min(560px, 100%); }
+    .modal.saving-dialog, .saving-dialog { width: min(780px, 100%); max-height: 92vh; }
     .saving-menu-actions { display: grid; gap: 10px; margin: 16px 0; }
     .saving-menu-action { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 14px; width: 100%; border: 1px solid var(--line); border-radius: 11px; padding: 13px 14px; color: var(--ink); text-align: left; background: var(--panel); cursor: pointer; }
     .saving-menu-action:hover { border-color: var(--blue); background: var(--blue-soft); }
@@ -2047,6 +2158,7 @@
       <button class="statute-history-button print-action" type="button" data-live-citation-action="print" aria-label="Print Section"><svg class="reader-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 12h1"></path></svg><span class="print-action-label" aria-hidden="true">Print Section</span></button>
       <button class="statute-history-button official-source-action" id="liveOfficialSource" type="button" data-live-citation-action="open" aria-label="Open official source" title="Open official source"><svg class="reader-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14M11 5H3v16h16v-8"></path></svg><span class="official-source-action-label" aria-hidden="true">Open in House.gov</span></button>
     </span>
+    <button class="statute-history-button contact-developers-action" type="button" data-contact-developers-trigger aria-label="Contact Developers" title="Contact Developers"><svg class="reader-action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3v18M5 4h13v9H5"></path></svg></button>
   </span>
 
   <section class="profile-setup-alert" id="profileSetupNotice" aria-live="polite" hidden>
@@ -2154,6 +2266,7 @@
           <tr><th scope="row"><code>cites:</code></th><td>Find searched content that contains a reference to the named provision or one of its descendants. <code>cites:212</code> looks for references to INA 212; it does not search inside INA 212.</td></tr>
           <tr><th scope="row"><code>common:</code></th><td>Set the largest legal unit allowed to combine matching terms and citations. Results use the deepest qualifying common ancestor; this never expands an <code>in:</code> scope. Try <code>common:section</code>, <code>common:subsection</code>, or <code>common:paragraph</code>; CFR depths also accept <code>P1</code>–<code>P6</code>. By default, matching uses the deepest citable unit.</td></tr>
           <tr><th scope="row"><code>has:</code></th><td>Return legal-text units associated with saved notes or highlights. <code>has:notes</code> finds annotated law; <code>has:highlights</code> finds highlighted law. This filters the legal text, rather than searching the note body.</td></tr>
+          <tr><th scope="row"><code>time:</code></th><td>Match durations or fixed dates with unit equivalencies. Unquoted durations such as <code>60 days</code> or <code>10-15 days</code> match automatically (including phrasing like “sixty consecutive days” or equivalent units like “2 months”); quotes keep exact literal matching (<code>"60 days"</code>). Try <code>time:60 days</code>, <code>time:10-15 days</code>, <code>time:&lt;=30 days</code>, <code>time:any</code>, <code>time:fixed</code>, or <code>time:2026-2027</code>.</td></tr>
         </tbody></table></div>
         <h3>Values you can use with <code>in:</code></h3>
         <div class="about-table-wrap"><table class="about-table" aria-label="Search content scopes"><thead><tr><th scope="col">Scope</th><th scope="col">Content searched</th></tr></thead><tbody>
@@ -2185,6 +2298,9 @@
           <tr><th scope="row"><code>in:annotations repeal</code></th><td>Occurrences of “repeal” in official editorial or supplementary material.</td></tr>
           <tr><th scope="row"><code>in:237 has:notes</code></th><td>Legal units within INA 237 with an associated personal note, regardless of the note's wording.</td></tr>
           <tr><th scope="row"><code>in:highlights-exact waiver</code></th><td>Occurrences of “waiver” inside your exact highlighted selections.</td></tr>
+          <tr><th scope="row"><code>in:8 CFR 214.2(h) 60 days</code></th><td>Provisions in 8 CFR 214.2(h) mentioning a 60-day or equivalent 2-month period, including phrasing such as “60 consecutive days.”</td></tr>
+          <tr><th scope="row"><code>time:4-6 years in:8 CFR 214.1</code></th><td>Provisions in 8 CFR 214.1 mentioning a duration between 4 and 6 years, including ranges whose stated endpoint falls in that window (such as “at least 1 year but not more than 5 years”).</td></tr>
+          <tr><th scope="row"><code>time:2026-2027 in:8 CFR</code></th><td>Title 8 CFR provisions (including effective-date notes) mentioning an operative date or fiscal year in 2026 or 2027. Use <code>time:fixed</code> for any explicit date.</td></tr>
         </tbody></table></div>
       </article>
       <article class="source-card source-card-full about-section" id="aboutFaqCard">
@@ -2218,6 +2334,33 @@
     <div class="local-share-warning-popover-copy"><strong>Local link</strong><p id="localShareWarningText">This link points to a local copy of INASearch. Other people cannot use it unless they can open the same address.</p></div>
     <button class="local-share-warning-dismiss" id="localShareWarningDismiss" type="button">Don't remind me again</button>
   </aside>
+
+  <section class="contact-developers-popover" id="contactDevelopersPopover" role="dialog" aria-labelledby="contactDevelopersTitle" hidden>
+    <div class="contact-developers-head">
+      <h3 id="contactDevelopersTitle">Contact Developers</h3>
+      <button class="corpus-row-btn" id="closeContactDevelopersButton" type="button" aria-label="Close Contact Developers">×</button>
+    </div>
+    <form class="contact-developers-body" id="contactDevelopersForm" novalidate>
+      <div class="contact-checkbox-row">
+        <label><input id="contactBugCheckbox" type="checkbox"> Bug Report</label>
+        <label><input id="contactFeatureCheckbox" type="checkbox"> Feature Request</label>
+      </div>
+      <div class="contact-field-group">
+        <label class="contact-field-label" for="contactDevelopersContactInput">Contact (optional)</label>
+        <input class="contact-field-input" id="contactDevelopersContactInput" type="text" maxlength="200" autocomplete="off" placeholder="john@example.com or @john">
+      </div>
+      <div class="contact-field-group">
+        <label class="contact-field-label" for="contactDevelopersMessageInput">Message</label>
+        <textarea class="contact-field-textarea" id="contactDevelopersMessageInput" maxlength="4000" placeholder="Describe the broken link, citation issue, or feature request..."></textarea>
+      </div>
+      <input class="contact-hp-field" id="contactDevelopersWebsiteInput" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <p class="contact-developers-feedback" id="contactDevelopersFeedback" role="status" aria-live="polite" hidden></p>
+      <div class="contact-developers-actions">
+        <button class="button small" id="cancelContactDevelopersButton" type="button">Cancel</button>
+        <button class="button small primary" id="sendContactDevelopersButton" type="submit">Send</button>
+      </div>
+    </form>
+  </section>
 
   <section class="legal-reference-popover" id="legalReferencePopover" role="dialog" aria-label="Legal reference preview" hidden>
     <div class="legal-reference-popover-head" id="legalReferencePopoverHead"><div class="legal-reference-popover-heading"><div class="legal-reference-popover-source"><small>Actual wording</small><strong id="legalReferencePopoverSourceText"></strong></div><a class="legal-reference-popover-citation" id="legalReferencePopoverCitation" target="_blank" rel="noopener noreferrer"></a><div class="legal-reference-popover-crosswalk" id="legalReferencePopoverCrosswalk" role="group" aria-label="INA and U.S.C. citation crosswalk" hidden><span class="citation-equivalent-side citation-equivalent-side-ina"><a class="citation-equivalent-label" id="legalReferencePopoverInaCitation" target="_blank" rel="noopener noreferrer"></a><button class="citation-equivalent-copy" id="legalReferencePopoverInaCopy" type="button" data-copy-legal-reference-citation aria-label="Copy INA citation" title="Copy INA citation"><span aria-hidden="true">⧉</span></button></span><span class="citation-equivalent-arrow" aria-hidden="true">↔</span><span class="citation-equivalent-side citation-equivalent-side-usc"><a class="citation-equivalent-label" id="legalReferencePopoverUscCitation" target="_blank" rel="noopener noreferrer"></a><button class="citation-equivalent-copy" id="legalReferencePopoverUscCopy" type="button" data-copy-legal-reference-citation aria-label="Copy U.S.C. citation" title="Copy U.S.C. citation"><span aria-hidden="true">⧉</span></button></span></div></div><button class="legal-reference-popover-close" id="legalReferencePopoverClose" type="button" aria-label="Close reference preview">×</button></div>
@@ -2295,6 +2438,10 @@
             </div>
             <p class="settings-input-feedback" id="defaultStartupQueryFeedback" role="status" aria-live="polite"></p>
           </form>
+          <label class="settings-toggle" for="prioritizeInaAnd8CfrToggle">
+            <span><strong>Prioritize INA and 8CFR</strong><small>On by default. Places INA or 8 U.S.C. and 8 CFR at the top of the table of contents ahead of other U.S. Code titles, other CFR titles, and referenced material. When off, the table of contents lists U.S. Code titles, CFR titles, and referenced material in numerical order.</small></span>
+            <input id="prioritizeInaAnd8CfrToggle" type="checkbox" role="switch">
+          </label>
           <label class="settings-toggle" for="splitAuthoritySearchPanesToggle">
             <span><strong>Split INA and CFR searches into separate panes</strong><small>Off by default. When off, search results form one scrolling list with sticky authority headers.</small></span>
             <input id="splitAuthoritySearchPanesToggle" type="checkbox" role="switch">
@@ -2302,6 +2449,10 @@
           <label class="settings-toggle" for="expandSearchResultsByDefaultToggle">
             <span><strong>Expand search results when loaded</strong><small>On by default. Open every matching hierarchy branch and section list when a legal-text search finishes.</small></span>
             <input id="expandSearchResultsByDefaultToggle" type="checkbox" role="switch">
+          </label>
+          <label class="settings-toggle" for="suppressContainedMatchesToggle">
+            <span><strong>Hide matches covered by longer terms</strong><small>On by default. In legal-text results, hide a shorter match when a longer search term covers it at the same location. Separate matches of the shorter term still appear.</small></span>
+            <input id="suppressContainedMatchesToggle" type="checkbox" role="switch">
           </label>
           <label class="settings-toggle" for="showCfrChapterSubchapterInSearchHierarchyToggle">
             <span><strong>Show CFR chapters and subchapters in search results</strong><small>Off by default. When off, CFR search results use the Title → Part → Section hierarchy.</small></span>
@@ -2444,17 +2595,36 @@
             <input id="animatedCitationJumpsToggle" type="checkbox" role="switch">
           </label>
         </section>
-        <section class="settings-section" aria-labelledby="updateSettingsHeading">
-          <h3 class="settings-section-heading" id="updateSettingsHeading">Updates</h3>
-          <div class="settings-toggle">
-            <span><span class="settings-toggle-title"><label for="automaticCfrUpdatesToggle"><strong>Automatically update CFR material</strong></label><button class="settings-info-button" type="button" aria-label="About automatic CFR updates" aria-describedby="automaticCfrUpdatesHelp">i<span class="settings-experimental-tooltip" id="automaticCfrUpdatesHelp" role="tooltip">Off by default. Turn this on to check the included CFR material directly against eCFR in the background. When it is off, the local CFR text remains available and INASearch makes no network requests. The choice is saved with the browser profile and any connected data file.</span></button></span><small>Off by default; turn on to check the included CFR material directly against eCFR.</small></span>
-            <input id="automaticCfrUpdatesToggle" type="checkbox" role="switch" aria-describedby="automaticCfrUpdatesHelp">
+        <section class="settings-section" aria-labelledby="cachedCorpusSettingsHeading">
+          <div class="corpus-settings-head">
+            <h3 class="settings-section-heading" id="cachedCorpusSettingsHeading">Cached corpus</h3>
+            <span class="corpus-settings-meta" id="cachedCorpusSummaryMeta"></span>
           </div>
-          <div id="corpusUpdateDetails" class="notice" role="status" aria-live="polite"></div>
-          <div class="reset-confirmation-actions">
-            <button class="button small" id="checkCfrUpdatesButton" type="button">Check now</button>
-            <button class="button small" id="reloadCfrUpdatesButton" type="button" hidden>Reload CFR update</button>
+          <p class="settings-section-description">Rows are evaluated top to bottom. Prefix a citation or tag with <code>-</code> to exclude it (for example <code>-8 cfr 1200-1399</code>). Supports <code>in:</code>, <code>cites:</code>, <code>ptar:</code>, <code>refs:</code>, and <code>time:</code> tags.</p>
+          <div class="corpus-table-scroll">
+            <table class="corpus-table" aria-labelledby="cachedCorpusSettingsHeading">
+              <thead>
+                <tr>
+                  <th scope="col">#</th>
+                  <th scope="col">Citation or tag</th>
+                  <th scope="col">Resolved scope</th>
+                  <th scope="col">Corpus</th>
+                  <th scope="col" class="num">Sections</th>
+                  <th scope="col" class="num">Size</th>
+                  <th scope="col"><span class="sr-only">Remove</span></th>
+                </tr>
+              </thead>
+              <tbody id="cachedCorpusTableBody"></tbody>
+            </table>
           </div>
+          <div class="corpus-settings-footer">
+            <div class="corpus-settings-actions">
+              <button class="button small" id="addCorpusRuleRowButton" type="button">+ Add row</button>
+              <button class="button small" id="restoreDefaultCorpusRulesButton" type="button">Restore default</button>
+            </div>
+            <button class="button small primary" id="syncCorpusButton" type="button">Sync corpus</button>
+          </div>
+          <p class="settings-input-feedback" id="corpusSyncFeedback" role="status" aria-live="polite"></p>
         </section>
         <section class="settings-section" aria-labelledby="savingSettingsHeading">
           <h3 class="settings-section-heading" id="savingSettingsHeading">Saving &amp; data</h3>
@@ -2562,8 +2732,9 @@
 
     function hydrateLegalReferences(value, packingRoot = (typeof corpus !== "undefined" && corpus) || value) {
       if (!value || typeof value !== "object" || hydratedLegalReferenceRoots.has(value)) return value;
-      const houseHrefs = packingRoot?.legalReferencePacking?.houseHrefs || [];
-      const legalTargets = packingRoot?.legalReferencePacking?.legalTargets || [];
+      const rootPacking = value?._lrPack || packingRoot?.legalReferencePacking;
+      const defaultHouseHrefs = rootPacking?.houseHrefs || [];
+      const defaultLegalTargets = rootPacking?.legalTargets || [];
       const properties = { c: "continuationReferences", t: "references", h: "headingReferences", p: "preambleReferences", s: "sourceCreditReferences", x: "xReferences", a: "authorityReferences", o: "sourceReferences" };
       const fields = { c: "continuation", t: "text", h: "heading", p: "preamble", s: "sourceCredit", x: "x", a: "authority", o: "source" };
       const keys = { i: "id", s: "start", e: "end", x: "text", f: "family", r: "resolution", k: "targetKind", t: "targetTitle", n: "targetSection", a: "targetPath", c: "targetCongress", l: "targetLaw", v: "targetVolume", g: "targetPage", h: "houseHref", u: "officialUrl", p: "provenance", q: "ruleId", z: "sourceKind", d: "inaSection", y: "policyScopeId", b: "evidenceId" };
@@ -2584,6 +2755,9 @@
         if (!item || typeof item !== "object") return;
         if (Array.isArray(item)) { item.forEach(visit); return; }
         if (item._lr) {
+          const itemPacking = item._lrPack || rootPacking;
+          const houseHrefs = itemPacking?.houseHrefs || defaultHouseHrefs;
+          const legalTargets = itemPacking?.legalTargets || defaultLegalTargets;
           for (const [code, packedReferences] of Object.entries(item._lr)) {
             const property = properties[code];
             if (!property) continue;
@@ -2639,6 +2813,21 @@
               }
               if (preservedOfficialUrl !== undefined) expanded.officialUrl = preservedOfficialUrl;
               if (expanded.historicalOfficialUrl) expanded.officialUrl = expanded.historicalOfficialUrl;
+              if (expanded.targetChapter) {
+                expanded.targetKind = "usc-hierarchy";
+                expanded.officialUrl ||= "https://uscode.house.gov/browse.html";
+              }
+              if (expanded.resolution === "unresolved") return expanded;
+              if (typeof uscSection === "function" && typeof cfrSectionIdMap !== "undefined" && cfrSectionIdMap instanceof Map &&
+                  expanded.targetSection && !expanded.historicalTargetId && !expanded.targetEdition && !expanded.targetChapter && !expanded.targetNote) {
+                if (expanded.family === "cfr") {
+                  expanded.resolution = cfrSectionIdMap.has(`${expanded.targetTitle}:${expanded.targetSection}`) ? "local" : "official-source-only";
+                } else if (expanded.family === "usc" || expanded.family === "ina") {
+                  const tNum = expanded.family === "ina" ? 8 : (expanded.targetTitle || 8);
+                  const localRec = uscSection(tNum, expanded.targetSection);
+                  expanded.resolution = localRec ? "local" : "official-source-only";
+                }
+              }
               if (!expanded.historicalOfficialUrl && (!expanded.targetEdition || expanded.targetEdition === "prelim") &&
                   /^https:\/\/uscode\.house\.gov\/view\.xhtml\?/.test(expanded.officialUrl || "")) {
                 try {
@@ -2646,10 +2835,6 @@
                   const granule = decodeURIComponent(req || "").match(/^granuleid:USC-prelim-title(\d+)-section([^\s/]+)$/);
                   if (granule) expanded.officialUrl = houseSectionUrl(granule[2], granule[1]) + (expanded.officialUrl.match(/#.*$/)?.[0] || "");
                 } catch {}
-              }
-              if (expanded.targetChapter) {
-                expanded.targetKind = "usc-hierarchy";
-                expanded.officialUrl ||= "https://uscode.house.gov/browse.html";
               }
               if (expanded.family === "public-law" && Number(expanded.targetCongress) > 0 && Number(expanded.targetCongress) < 104 && !expanded.historicalOfficialUrl &&
                   (!expanded.officialUrl || /\/PLAW-\d+publ\d+(?:[/?#]|$)/.test(expanded.officialUrl))) {
@@ -2684,6 +2869,7 @@
       return Boolean(value && (
         value.legalReferenceMetadata?.cfrHierarchyVersion !== release.cfrHierarchyVersion ||
         value.legalReferenceMetadata?.uscHierarchyVersion !== release.uscHierarchyVersion ||
+        (release.timeDetectorVersion && value.timeMentionMetadata?.detectorVersion !== release.timeDetectorVersion) ||
         value.title8?.runInRevision !== release.statuteRunInRevision ||
         (release.statuteNoteLayoutRevision && value.title8?.houseFootnoteMetadata?.noteLayoutRevision !== release.statuteNoteLayoutRevision) ||
         (release.referencedUscVersion && value.referencedUsc?.version !== release.referencedUscVersion)
@@ -2704,6 +2890,7 @@
         if (newerCfr) {
           corpus.cfr = { ...previous.cfr, titleNames: { ...embedded.cfr.titleNames, ...previous.cfr.titleNames } };
           globalThis.INASearchLegalReferences.applyCfrReferences(corpus, corpus.cfr.parts.map(part => part.id));
+          globalThis.INA_SEARCH_TIME?.applyCfrTimeMentions(corpus, corpus.cfr.parts.map(part => part.id));
           corpus.corpusVersion = previous.corpusVersion;
         }
         window.INA_SEARCH_CORPUS_LOAD_SOURCE = "upgraded-cache";
@@ -3030,7 +3217,7 @@
       highlights: [],
       annotationOrdinals: {},
       tipProgress: { schemaVersion: 1, currentTipId: null, lastAdvancedLocalDate: null, dismissedLocalDate: null },
-      preferences: { theme: "light", showDetailedStatus: false, hideTopThemeControls: false, hideLocalShareWarning: false, useHostedShareLinks: true, statutoryLinkCitationSystem: "view", statutoryLinkCitationSystemVersion: 2, highlightInaCitationLinks: false, notesUseHandwrittenFont: false, statutoryNavigationSystem: "ina", statuteSectionDisplay: "hierarchy", automaticStatutoryNavigationSystem: false, splitAuthoritySearchPanes: false, legalNavigatorVisibility: "single", scrollUpdatesSearch: false, scrollSearchDepth: 2, selectionUpdatesSearch: true, includeSameSectionJumpsInHistory: true, footnotesAfterCitation: false, footnoteGroupDepth: 0, sameSectionReferenceAction: "jump", differentSectionReferenceAction: "jump", pageViewOffsetPercent: DEFAULT_READING_OFFSET_PERCENT, mainNavigatorCollapsed: false, defaultCopyFormat: "simple", simpleCopyIncludeCitation: false, citationCopyPreface: "[citation] - [text]", citationCopyPrefaceVersion: 3, expandSearchResultsByDefault: true, showCfrChapterSubchapterInSearchHierarchy: false, syncCfrCommonDepthFromStatute: true, persistInlineReferenceInsertions: false, animatedCitationJumps: true, statuteNavigationDepth: STATUTE_NAVIGATION_DEPTHS.length - 1, cfrNavigationDepth: CFR_NAVIGATION_DEPTHS.length - 1, highlightDefinedTerms: false, automaticCfrUpdates: false, backupReminder: "weekly", defaultStartupQuery: DEFAULT_STARTUP_QUERY },
+      preferences: { theme: "light", showDetailedStatus: false, hideTopThemeControls: false, hideLocalShareWarning: false, useHostedShareLinks: true, statutoryLinkCitationSystem: "view", statutoryLinkCitationSystemVersion: 2, highlightInaCitationLinks: false, notesUseHandwrittenFont: false, statutoryNavigationSystem: "ina", prioritizeInaAnd8Cfr: true, statuteSectionDisplay: "hierarchy", automaticStatutoryNavigationSystem: false, splitAuthoritySearchPanes: false, legalNavigatorVisibility: "single", scrollUpdatesSearch: false, scrollSearchDepth: 2, selectionUpdatesSearch: true, includeSameSectionJumpsInHistory: true, footnotesAfterCitation: false, footnoteGroupDepth: 0, sameSectionReferenceAction: "jump", differentSectionReferenceAction: "jump", pageViewOffsetPercent: DEFAULT_READING_OFFSET_PERCENT, mainNavigatorCollapsed: false, defaultCopyFormat: "simple", simpleCopyIncludeCitation: false, citationCopyPreface: "[citation] - [text]", citationCopyPrefaceVersion: 3, expandSearchResultsByDefault: true, suppressContainedMatches: true, showCfrChapterSubchapterInSearchHierarchy: false, syncCfrCommonDepthFromStatute: true, persistInlineReferenceInsertions: false, animatedCitationJumps: true, statuteNavigationDepth: STATUTE_NAVIGATION_DEPTHS.length - 1, cfrNavigationDepth: CFR_NAVIGATION_DEPTHS.length - 1, highlightDefinedTerms: false, backupReminder: "weekly", defaultStartupQuery: DEFAULT_STARTUP_QUERY, corpusRules: ["8usc", "8cfr", "refs:ina", "ptar:8usc"], reportContact: "" },
       referenceInsertions: emptyReferenceInsertions()
     });
 
@@ -3083,6 +3270,7 @@
       normalized.preferences.statutoryLinkCitationSystemVersion = 2;
       normalized.preferences.highlightInaCitationLinks = normalized.preferences.highlightInaCitationLinks === true;
       normalized.preferences.statutoryNavigationSystem = normalized.preferences.statutoryNavigationSystem === "usc" ? "usc" : "ina";
+      normalized.preferences.prioritizeInaAnd8Cfr = normalized.preferences.prioritizeInaAnd8Cfr !== false;
       normalized.preferences.statuteSectionDisplay = ["usc", "ina", "both", "hierarchy"].includes(normalized.preferences.statuteSectionDisplay) ? normalized.preferences.statuteSectionDisplay : "hierarchy";
       normalized.preferences.automaticStatutoryNavigationSystem = normalized.preferences.automaticStatutoryNavigationSystem === true;
       normalized.preferences.splitAuthoritySearchPanes = normalized.preferences.splitAuthoritySearchPanes === true;
@@ -3116,6 +3304,7 @@
       normalized.preferences.citationCopyPreface = copyPreface.replace(/\r\n?/g, "\n").slice(0, 2006);
       normalized.preferences.citationCopyPrefaceVersion = 3;
       normalized.preferences.expandSearchResultsByDefault = normalized.preferences.expandSearchResultsByDefault !== false;
+      normalized.preferences.suppressContainedMatches = normalized.preferences.suppressContainedMatches !== false;
       normalized.preferences.showCfrChapterSubchapterInSearchHierarchy = normalized.preferences.showCfrChapterSubchapterInSearchHierarchy === true;
       normalized.preferences.syncCfrCommonDepthFromStatute = normalized.preferences.syncCfrCommonDepthFromStatute !== false;
       normalized.preferences.persistInlineReferenceInsertions = normalized.preferences.persistInlineReferenceInsertions === true;
@@ -3125,11 +3314,17 @@
       normalized.preferences.highlightDefinedTerms = normalized.preferences.highlightDefinedTerms === true;
       delete normalized.preferences.noteDisplayPosition;
       normalized.preferences.notesUseHandwrittenFont = normalized.preferences.notesUseHandwrittenFont === true;
-      normalized.preferences.automaticCfrUpdates = normalized.preferences.automaticCfrUpdates === true;
       normalized.preferences.backupReminder = normalized.preferences.backupReminder === "disabled" ? "disabled" : "weekly";
       normalized.preferences.defaultStartupQuery = Object.hasOwn(normalized.preferences, "defaultStartupQuery")
         ? String(normalized.preferences.defaultStartupQuery || "").trim()
         : DEFAULT_STARTUP_QUERY;
+      const defaultCorpusRules = [...(globalThis.INASearchCorpusCatalog?.DEFAULT_CORPUS_RULES || ["8usc", "8cfr", "refs:ina", "ptar:8usc"])];
+      normalized.preferences.corpusRules = Array.isArray(normalized.preferences.corpusRules) && normalized.preferences.corpusRules.length
+        ? normalized.preferences.corpusRules.slice(0, 120).map(rule => String(rule ?? "").slice(0, 160))
+        : defaultCorpusRules;
+      normalized.preferences.reportContact = typeof normalized.preferences.reportContact === "string"
+        ? normalized.preferences.reportContact.slice(0, 200)
+        : "";
       normalized.referenceInsertions = normalized.preferences.persistInlineReferenceInsertions
         ? normalizeReferenceInsertions(normalized.referenceInsertions)
         : emptyReferenceInsertions();
@@ -3200,12 +3395,11 @@
       profileSetupMessage: $("#profileSetupMessage"), backupReminderConnectButton: $("#backupReminderConnectButton"), backupReminderDownloadButton: $("#backupReminderDownloadButton"),
       backupReminderLaterButton: $("#backupReminderLaterButton"), backupReminderDisableButton: $("#backupReminderDisableButton"),
       savingMenuModal: $("#savingMenuModal"), savingMenuStatus: $("#savingMenuStatus"),
-      corpusUpdateDetails: $("#corpusUpdateDetails"), checkCfrUpdatesButton: $("#checkCfrUpdatesButton"), reloadCfrUpdatesButton: $("#reloadCfrUpdatesButton"),
       savingMenuEnableButton: $("#savingMenuEnableButton"), savingMenuImportButton: $("#savingMenuImportButton"), resetSettingsButton: $("#resetSettingsButton"), resetEverythingButton: $("#resetEverythingButton"),
       resetConfirmationDialog: $("#resetConfirmationDialog"), resetConfirmationTitle: $("#resetConfirmationTitle"), resetConfirmationMessage: $("#resetConfirmationMessage"),
-      showDetailedStatusToggle: $("#showDetailedStatusToggle"), hideTopThemeControlsToggle: $("#hideTopThemeControlsToggle"), inaCitationLinksToggle: $("#inaCitationLinksToggle"), highlightInaCitationLinksToggle: $("#highlightInaCitationLinksToggle"), definedTermHighlightingToggle: $("#definedTermHighlightingToggle"), notesUseHandwrittenFontToggle: $("#notesUseHandwrittenFontToggle"), automaticCfrUpdatesToggle: $("#automaticCfrUpdatesToggle"),
+      showDetailedStatusToggle: $("#showDetailedStatusToggle"), hideTopThemeControlsToggle: $("#hideTopThemeControlsToggle"), inaCitationLinksToggle: $("#inaCitationLinksToggle"), highlightInaCitationLinksToggle: $("#highlightInaCitationLinksToggle"), definedTermHighlightingToggle: $("#definedTermHighlightingToggle"), notesUseHandwrittenFontToggle: $("#notesUseHandwrittenFontToggle"),
       browserConflictActions: $("#browserConflictActions"), reloadBrowserProfileButton: $("#reloadBrowserProfileButton"), mergeBrowserProfileButton: $("#mergeBrowserProfileButton"),
-      splitAuthoritySearchPanesToggle: $("#splitAuthoritySearchPanesToggle"), legalNavigatorVisibilitySelect: $("#legalNavigatorVisibilitySelect"), syncCfrCommonDepthFromStatuteToggle: $("#syncCfrCommonDepthFromStatuteToggle"), expandSearchResultsByDefaultToggle: $("#expandSearchResultsByDefaultToggle"), showCfrChapterSubchapterInSearchHierarchyToggle: $("#showCfrChapterSubchapterInSearchHierarchyToggle"),
+      prioritizeInaAnd8CfrToggle: $("#prioritizeInaAnd8CfrToggle"), splitAuthoritySearchPanesToggle: $("#splitAuthoritySearchPanesToggle"), legalNavigatorVisibilitySelect: $("#legalNavigatorVisibilitySelect"), syncCfrCommonDepthFromStatuteToggle: $("#syncCfrCommonDepthFromStatuteToggle"), expandSearchResultsByDefaultToggle: $("#expandSearchResultsByDefaultToggle"), suppressContainedMatchesToggle: $("#suppressContainedMatchesToggle"), showCfrChapterSubchapterInSearchHierarchyToggle: $("#showCfrChapterSubchapterInSearchHierarchyToggle"),
       automaticStatutoryNavigationSystemToggle: $("#automaticStatutoryNavigationSystemToggle"), scrollUpdatesSearchToggle: $("#scrollUpdatesSearchToggle"), scrollSearchDepthSelect: $("#scrollSearchDepthSelect"), selectionUpdatesSearchToggle: $("#selectionUpdatesSearchToggle"), includeSameSectionJumpsInHistoryToggle: $("#includeSameSectionJumpsInHistoryToggle"), footnoteGroupDepthSelect: $("#footnoteGroupDepthSelect"), sameSectionReferenceActionSelect: $("#sameSectionReferenceActionSelect"), differentSectionReferenceActionSelect: $("#differentSectionReferenceActionSelect"), pageViewOffsetInput: $("#pageViewOffsetInput"), animatedCitationJumpsToggle: $("#animatedCitationJumpsToggle"), statuteSectionDisplaySelect: $("#statuteSectionDisplaySelect"), statuteNavigationDepthSelect: $("#statuteNavigationDepthSelect"), cfrNavigationDepthSelect: $("#cfrNavigationDepthSelect"),
       persistInlineReferenceInsertionsToggle: $("#persistInlineReferenceInsertionsToggle"), referenceInsertionsUnavailableCount: $("#referenceInsertionsUnavailableCount"), removeUnavailableReferenceInsertionsButton: $("#removeUnavailableReferenceInsertionsButton"),
       backupReminderToggle: $("#backupReminderToggle"),
@@ -3279,7 +3473,7 @@
             const kind = hierarchyUnitKind(level.kind);
             parent = createHierarchyNode({ id: hierarchyNodeId(parent.id, kind, level.number || level.title), authority: "usc", kind, number: String(level.number || ""), heading: level.title || "", parentId: parent.id, url: section.url });
           }
-          createHierarchyNode({ id: `usc:section:${section.id}`, authority: "usc", kind: "section", number: section.section, heading: section.heading, parentId: parent.id, url: section.url, readerTarget: { kind: "usc", id: section.id }, query: uscBase(section), status: statuteStatus(section), statusReason: section.statusReason });
+          createHierarchyNode({ id: `usc:section:${section.id}`, authority: "usc", kind: "section", number: section.section, heading: section.heading, parentId: parent.id, url: section.url, readerTarget: { kind: "usc", id: section.id }, query: uscBase(section), status: statuteStatus(section), statusReason: section.statusReason, catalogKey: `u:${String(title.number).toLowerCase()}:${section.section}` });
         }
       }
       root.children.sort((left, right) => Number(authorityHierarchyNodes.get(left).number) - Number(authorityHierarchyNodes.get(right).number));
@@ -3436,7 +3630,7 @@
           const id = hierarchyNodeId(parent.id, kind, level.number || level.title);
           parent = createHierarchyNode({ id, authority: "usc", kind, number: String(level.number || ""), heading: level.title || "", parentId: parent.id, url: corpus?.sources?.title8?.url || section.url });
         }
-        const leaf = createHierarchyNode({ id: `usc:section:${section.id}`, authority: "usc", kind: "section", number: String(section.section), heading: section.heading || "", parentId: parent.id, url: section.url, readerTarget: { kind: "usc", id: section.id }, query: `${uscBase(section)}`, status: statuteStatus(section), statusReason: section.statusReason });
+        const leaf = createHierarchyNode({ id: `usc:section:${section.id}`, authority: "usc", kind: "section", number: String(section.section), heading: section.heading || "", parentId: parent.id, url: section.url, readerTarget: { kind: "usc", id: section.id }, query: `${uscBase(section)}`, status: statuteStatus(section), statusReason: section.statusReason, catalogKey: `u:8:${section.section}` });
         hierarchyLeafByReader.set(`usc:${section.id}`, leaf.id);
         const mappings = (corpus?.inaCrosswalk || []).filter(row => row.hasEquivalent !== false && row.uscSection && normCitationPart(row.uscSection) === normCitationPart(section.section));
         leaf.inaSections = [...new Set(mappings.filter(row => !row.isNote).map(row => row.inaSection))];
@@ -3504,11 +3698,108 @@
         }
         const number = leafKind === "section" ? String(item.section) : String(item.label || item.heading || "Appendix");
         const id = `cfr:${leafKind}:${item.id}`;
-        const leaf = createHierarchyNode({ id, authority: "cfr", kind: leafKind, number, heading: item.heading || item.label || "", parentId: parent.id, url: item.url, readerTarget: { kind: "cfr", id: item.id }, query: leafKind === "section" ? `${item.title} CFR ${item.section}` : `${item.title} CFR ${item.label}`, status: "current" });
+        const catKey = leafKind === "section" ? `c:${item.title}:${item.section}` : `a:${item.id}`;
+        const leaf = createHierarchyNode({ id, authority: "cfr", kind: leafKind, number, heading: item.heading || item.label || "", parentId: parent.id, url: item.url, readerTarget: { kind: "cfr", id: item.id }, query: leafKind === "section" ? `${item.title} CFR ${item.section}` : `${item.title} CFR ${item.label}`, status: "current", catalogKey: catKey });
         hierarchyLeafByReader.set(`cfr:${item.id}`, leaf.id);
       };
       for (const section of corpus?.cfr?.sections || []) addCfrLeaf(section, "section");
       for (const appendix of corpus?.cfr?.appendices || []) addCfrLeaf(appendix, "appendix");
+
+      // Partition U.S.C. and CFR hierarchy branches into Direct vs Referenced Material (`refs:` / `ptar:`) for the Home Table of Contents.
+      let referencedKeySet = null;
+      const modSel = typeof window !== "undefined" ? window.INA_SEARCH_MODULAR_SELECTION : null;
+      if (modSel && Array.isArray(modSel.referencedKeys)) {
+        referencedKeySet = new Set(modSel.referencedKeys);
+      } else if (modSel && Array.isArray(modSel.rules) && typeof window !== "undefined" && window.INA_SEARCH_CORPUS_CATALOG && globalThis.INASearchCorpusCatalog?.evaluateCorpusTable) {
+        referencedKeySet = globalThis.INASearchCorpusCatalog.evaluateCorpusTable(window.INA_SEARCH_CORPUS_CATALOG, modSel.rules).referencedKeys || new Set();
+      } else {
+        referencedKeySet = new Set();
+        for (const t of corpus?.referencedUsc?.titles || []) {
+          const tk = String(t.number).toLowerCase();
+          for (const s of t.sections || []) referencedKeySet.add(`u:${tk}:${s.section}`);
+        }
+        for (const s of corpus?.cfr?.sections || []) {
+          if (Number(s.title) !== 8) referencedKeySet.add(`c:${s.title}:${s.section}`);
+        }
+        for (const a of corpus?.cfr?.appendices || []) {
+          if (Number(a.title) !== 8) referencedKeySet.add(`a:${a.id}`);
+        }
+      }
+
+      const inspectSubtree = nodeId => {
+        const n = authorityHierarchyNodes.get(nodeId);
+        if (!n) return { hasDirect: false, hasReferenced: false };
+        if (!n.children?.length) {
+          if (!n.catalogKey) return { hasDirect: false, hasReferenced: false };
+          const isRef = referencedKeySet.has(n.catalogKey);
+          n.isReferenced = isRef;
+          return { hasDirect: !isRef, hasReferenced: isRef };
+        }
+        let hasDirect = false, hasReferenced = false;
+        for (const cid of n.children) {
+          const sub = inspectSubtree(cid);
+          if (sub.hasDirect) hasDirect = true;
+          if (sub.hasReferenced) hasReferenced = true;
+        }
+        return { hasDirect, hasReferenced };
+      };
+
+      const cloneFilteredSubtree = (nodeId, wantReferenced, prefix, newParentId) => {
+        const orig = authorityHierarchyNodes.get(nodeId);
+        if (!orig) return null;
+        if (!orig.children?.length) {
+          if (!orig.catalogKey || Boolean(orig.isReferenced) !== wantReferenced) return null;
+          const clonedLeaf = { ...orig, id: `${prefix}${orig.id}`, parentId: newParentId, children: [], query: orig.query || (typeof hierarchyNodeCitation === "function" ? hierarchyNodeCitation(orig) : "") };
+          authorityHierarchyNodes.set(clonedLeaf.id, clonedLeaf);
+          return clonedLeaf.id;
+        }
+        const nextId = `${prefix}${orig.id}`;
+        const childIds = orig.children.map(cid => cloneFilteredSubtree(cid, wantReferenced, prefix, nextId)).filter(Boolean);
+        if (!childIds.length) return null;
+        const cloned = { ...orig, id: nextId, parentId: newParentId, children: childIds, query: orig.query || (typeof hierarchyNodeCitation === "function" ? hierarchyNodeCitation(orig) : "") };
+        authorityHierarchyNodes.set(cloned.id, cloned);
+        return cloned.id;
+      };
+
+      const partitionRootTitles = rootNode => {
+        const directIds = [];
+        const referencedIds = [];
+        for (const titleId of rootNode?.children || []) {
+          const flags = inspectSubtree(titleId);
+          if (flags.hasDirect && !flags.hasReferenced) {
+            directIds.push(titleId);
+          } else if (!flags.hasDirect && flags.hasReferenced) {
+            referencedIds.push(titleId);
+          } else if (flags.hasDirect && flags.hasReferenced) {
+            const dClone = cloneFilteredSubtree(titleId, false, "home-direct:", rootNode.id);
+            const rClone = cloneFilteredSubtree(titleId, true, "home-ref:", rootNode.id);
+            if (dClone) directIds.push(dClone);
+            if (rClone) referencedIds.push(rClone);
+          }
+        }
+        return { directIds, referencedIds };
+      };
+
+      const uscPart = partitionRootTitles(uscRoot);
+      const cfrPart = partitionRootTitles(cfrRoot);
+      const directTitle8UscId = uscPart.directIds.find(id => Number(authorityHierarchyNodes.get(id)?.number) === 8) || "";
+      const directTitle8CfrId = cfrPart.directIds.find(id => Number(authorityHierarchyNodes.get(id)?.number) === 8) || "";
+
+      const homeTocBucketsObj = {
+        hasDirectTitle8Usc: Boolean(directTitle8UscId),
+        directTitle8UscId,
+        direct8UscChapterIds: directTitle8UscId ? [...(authorityHierarchyNodes.get(directTitle8UscId)?.children || [])] : [],
+        directInaTitleIds: directTitle8UscId ? [...(inaRoot?.children || [])] : [],
+        directTitle8CfrId,
+        direct8CfrChapterIds: directTitle8CfrId ? [...(authorityHierarchyNodes.get(directTitle8CfrId)?.children || [])] : [],
+        otherDirectUscTitleIds: uscPart.directIds.filter(id => Number(authorityHierarchyNodes.get(id)?.number) !== 8),
+        otherDirectCfrTitleIds: cfrPart.directIds.filter(id => Number(authorityHierarchyNodes.get(id)?.number) !== 8),
+        allDirectUscTitleIds: uscPart.directIds,
+        allDirectCfrTitleIds: cfrPart.directIds,
+        referencedRowIds: [...uscPart.referencedIds, ...cfrPart.referencedIds]
+      };
+      authorityHierarchyNodes._homeTocBuckets = homeTocBucketsObj;
+      if (typeof state !== "undefined" && state) state.homeTocBuckets = homeTocBucketsObj;
     }
 
     buildAuthorityHierarchies();
@@ -3552,6 +3843,74 @@
     }
     const compactStatutePathIndexes = new Map();
     const compactCfrPathIndexes = new WeakMap();
+
+    function rebuildRuntimeCorpusIndexes() {
+      allUscSections.length = 0;
+      allUscSections.push(...(corpus?.title8?.sections || []), ...(corpus?.referencedUsc?.titles || []).flatMap(title => title.sections || []));
+      uscSectionById.clear();
+      for (const s of allUscSections) uscSectionById.set(s.id, s);
+
+      sectionMap.clear();
+      for (const s of corpus?.title8?.sections || []) sectionMap.set(normCitationPart(s.section), s);
+      for (const section of corpus?.title8?.sections || []) {
+        for (const target of section.transferTargets || []) {
+          const aliases = new Set([normCitationPart(target.source), transferSourceKey(target.source)]);
+          for (const alias of aliases) if (alias && !sectionMap.has(alias)) sectionMap.set(alias, section);
+        }
+      }
+      for (const row of corpus?.inaCrosswalk || []) {
+        if (!row.uscSection || !row.localSection) continue;
+        const local = sectionMap.get(normCitationPart(row.localSection));
+        if (local) sectionMap.set(normCitationPart(row.uscSection), local);
+      }
+
+      cfrSectionMap.clear();
+      for (const section of corpus?.cfr?.sections || []) cfrSectionMap.set(`${section.title}:${normCitationPart(section.section)}`, section);
+      cfrSectionsByNumber.clear();
+      for (const section of corpus?.cfr?.sections || []) {
+        const key = cfrSectionNumberKey(section.section);
+        if (!cfrSectionsByNumber.has(key)) cfrSectionsByNumber.set(key, []);
+        cfrSectionsByNumber.get(key).push(section);
+      }
+      for (const sections of cfrSectionsByNumber.values()) sections.sort(compareCfrTitlePrecedence);
+      cfrSectionIdMap.clear();
+      for (const section of corpus?.cfr?.sections || []) cfrSectionIdMap.set(section.id, section);
+      cfrAppendixIdMap.clear();
+      for (const appendix of corpus?.cfr?.appendices || []) cfrAppendixIdMap.set(appendix.id, appendix);
+      cfrPartMap.clear();
+      for (const part of corpus?.cfr?.parts || []) cfrPartMap.set(`${part.title}:${normCitationPart(part.part)}`, part);
+      cfrPartsByNumber.clear();
+      for (const part of corpus?.cfr?.parts || []) {
+        const key = cfrSectionNumberKey(part.part);
+        if (!cfrPartsByNumber.has(key)) cfrPartsByNumber.set(key, []);
+        cfrPartsByNumber.get(key).push(part);
+      }
+      for (const parts of cfrPartsByNumber.values()) parts.sort(compareCfrTitlePrecedence);
+      cfrPartsByTitle.clear();
+      for (const part of corpus?.cfr?.parts || []) {
+        if (!cfrPartsByTitle.has(Number(part.title))) cfrPartsByTitle.set(Number(part.title), []);
+        cfrPartsByTitle.get(Number(part.title)).push(part);
+      }
+      cfrRemovedPartMap.clear();
+      for (const part of corpus?.cfr?.removedParts || []) cfrRemovedPartMap.set(`${part.title}:${normCitationPart(part.part)}`, part);
+
+      authorityHierarchyNodes.clear();
+      delete authorityHierarchyNodes._homeTocBuckets;
+      hierarchyLeafByReader.clear();
+      cfrPartHierarchyNode.clear();
+      buildAuthorityHierarchies();
+
+      knownInaCitationPaths.clear();
+      knownUscCitationPaths.clear();
+      compactStatutePathIndexes.clear();
+      applicableDefinitionAliasesCache.clear();
+      for (const section of corpus?.title8?.sections || []) {
+        registerStatutoryReferenceTargets(section.body);
+        registerStatutoryReferences(section.preambleReferences);
+        registerStatutoryReferences(section.sourceCreditReferences);
+        for (const note of section.notes || []) registerStatutoryReferences(note.references);
+      }
+    }
 
     function romanNumeralForValue(value) {
       let remaining = Number(value);
@@ -6403,7 +6762,7 @@
 
     function createSearchWorkerClient() {
       if (typeof Worker !== "function" || typeof Blob !== "function" || typeof URL?.createObjectURL !== "function") return null;
-      const runtimeIds = ["inaSearchStorageRuntime", "inaSearchCorpusPackingRuntime", "inaSearchCorpusShardsRuntime", "inaSearchAnnotationsRuntime", "inaSearchUslmRuntime", "inaSearchOccurrenceRuntime", "inaSearchQueryRuntime", "inaSearchSearchWorkerRuntime"];
+      const runtimeIds = ["inaSearchStorageRuntime", "inaSearchCorpusPackingRuntime", "inaSearchCorpusShardsRuntime", "inaSearchAnnotationsRuntime", "inaSearchUslmRuntime", "inaSearchTimeRuntime", "inaSearchCorpusCatalogRuntime", "inaSearchOccurrenceRuntime", "inaSearchQueryRuntime", "inaSearchSearchWorkerRuntime"];
       const source = runtimeIds.map(id => document.getElementById(id)?.textContent || "").join("\n");
       if (runtimeIds.some(id => !document.getElementById(id)?.textContent?.trim())) return null;
       const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -6493,6 +6852,7 @@
         type: "init",
         identity,
         source: window.INA_SEARCH_CORPUS_LOAD_SOURCE || "embedded",
+        modular: window.INA_SEARCH_CORPUS_LOAD_SOURCE === "modular-shards" ? window.INA_SEARCH_MODULAR_SELECTION || null : null,
         runtimeCorpus: window.INA_SEARCH_CORPUS_LOAD_SOURCE === "upgraded-cache" ? corpus : null,
         awaitEmbeddedPayload: deferredEmbedded,
         corpusCacheNeedsUpgrade: window.INA_SEARCH_ACTIVE_CORPUS_RECORD?.recordSchemaVersion === 2,
@@ -6532,6 +6892,17 @@
             }
           };
         },
+        notifyCorpusChange(modular = null) {
+          if (failed) return false;
+          state.searchWorkerReady = false;
+          worker.postMessage({
+            type: "corpus-change",
+            identity: searchWorkerCorpusIdentity(),
+            source: window.INA_SEARCH_CORPUS_LOAD_SOURCE || "modular-shards",
+            modular: modular || (window.INA_SEARCH_CORPUS_LOAD_SOURCE === "modular-shards" ? window.INA_SEARCH_MODULAR_SELECTION || null : null)
+          });
+          return true;
+        },
         terminate() { failed = true; rejectPending(new Error("The search worker was stopped.")); worker.terminate(); }
       };
     }
@@ -6570,7 +6941,7 @@
       return {
         async search(query, options = {}) {
           const currentGeneration = ++searchGeneration;
-          options = { sliceMs: 8, ...defaults, ...options, isCancelled: () => currentGeneration !== searchGeneration };
+          options = { sliceMs: 8, suppressContainedMatches: profile.preferences.suppressContainedMatches !== false, ...defaults, ...options, isCancelled: () => currentGeneration !== searchGeneration };
           if (remote && !state.searchWorkerFailure) {
             try {
               const { isCancelled, ...remoteOptions } = options;
@@ -6692,10 +7063,20 @@
 
     function annotationExpressionMatch(note, association, expression) {
       const runtime = globalThis.INA_SEARCH_QUERY;
+      const timeEngine = globalThis.INA_SEARCH_TIME;
+      const noteText = String(note.text || "");
       const spans = note.textReferences?.spans || [];
+      let noteTimes = null;
       return runtime.evaluateExpression(expression, [{ note, association }], {
-        atom: node => runtime.matchAtom(String(note.text || ""), node),
+        atom: node => runtime.matchAtom(noteText, node),
         cites: node => spans.filter(span => storedTargetsMatchCitationScope([span.targetKey || span.citation], node.resolved)),
+        time: node => {
+          if (!timeEngine) return [];
+          const parsed = node.spec ? { ok: true, spec: node.spec } : timeEngine.parseTimeQuery(node.value || "");
+          if (!parsed.ok) return [];
+          noteTimes ||= timeEngine.extractTimeMentions(noteText);
+          return noteTimes.filter(tm => timeEngine.timeTargetMatches(tm.targetKey, parsed.spec));
+        },
         in: (node, _item, context) => /^(?:notes)$/i.test(node.value) ? true
           : /^(?:law|annotations|highlights(?:-exact)?)$/i.test(node.value) ? false
           : Boolean(context?.contentKinds?.includes("notes") && association && associationMatchesCitationScope(association, node.resolved)),
@@ -7505,7 +7886,12 @@
       if (authority === "ina") return { short: "INA", title: "Immigration and Nationality Act" };
       if (authority === "title8") return { short: "Title 8", title: "U.S. Code · Aliens and Nationality" };
       if (authority === "non-ina-title8") return { short: "Non-INA Title 8", title: "Title 8 provisions outside the INA" };
-      if (authority === "referenced-usc") return { short: "Referenced U.S. Code", title: "Sections cited by the INA from other U.S. Code titles" };
+      if (authority === "referenced-usc") {
+        const hasExt = Boolean((typeof corpus !== "undefined" && corpus?.referencedUsc?.titles || []).some(title => (title.sections || []).some(sec => sec?._tier === "extended")));
+        return hasExt
+          ? { short: "U.S. Code", title: "Included titles from the United States Code" }
+          : { short: "Referenced U.S. Code", title: "Sections cited by the INA from other U.S. Code titles" };
+      }
       if (authority === "statute" || authority === "usc") return { short: "USC", title: "United States Code" };
       if (authority === "cfr") return { short: "CFR", title: "Code of Federal Regulations" };
       if (authority === "notes") return { short: "Notes", title: "Your saved notes" };
@@ -8369,6 +8755,59 @@
         valid: true, family: "usc", authority: "usc", title: null, label: "U.S. Code",
         sectionIds: new Set(allUscSections.map(section => section.id)), pathsBySection: new Map()
       };
+      const catalogTagMatch = input.match(/^(ptar|refs|cited):\s*(.+)$/i);
+      if (catalogTagMatch) {
+        const isPtar = catalogTagMatch[1].toLowerCase() === "ptar";
+        const catalogObj = state.corpusCatalog || window.INA_SEARCH_CORPUS_CATALOG;
+        if (catalogObj && globalThis.INASearchCorpusCatalog?.resolvePositiveRule) {
+          const resolved = globalThis.INASearchCorpusCatalog.resolvePositiveRule(catalogObj, input);
+          if (!resolved.ok) return { valid: false, message: resolved.error || "Invalid scope tag." };
+          const sectionIds = new Set();
+          for (const key of resolved.keys) {
+            if (key.startsWith("c:")) {
+              const id = key.slice(2);
+              if (cfrSectionIdMap.has(id)) sectionIds.add(id);
+            } else if (key.startsWith("a:")) {
+              const id = key.slice(2);
+              if (cfrAppendixIdMap.has(id)) sectionIds.add(id);
+            } else if (key.startsWith("u:")) {
+              const [, t, sec] = key.split(":");
+              const rec = uscSection(Number(t) || 8, sec);
+              if (rec?.id) sectionIds.add(rec.id);
+            }
+          }
+          if (!sectionIds.size) return { valid: false, message: "None of the sections matched by that tag are cached in the current corpus." };
+          return {
+            valid: true,
+            family: isPtar ? "cfr" : "usc",
+            authority: isPtar ? "cfr" : "usc",
+            title: 0,
+            authoritySection: "",
+            label: resolved.label || input,
+            sectionIds,
+            pathsBySection: new Map()
+          };
+        }
+        // Offline fallback when catalog.json.br has not been loaded yet
+        if (isPtar) {
+          const crossTitleIds = new Set();
+          for (const part of corpus?.cfr?.parts || []) {
+            if (Number(part.title) !== 8 || /\b8\s*u\.?\s*s\.?\s*c/i.test(catalogTagMatch[2])) {
+              if (Number(part.title) === 8 && !/\b8\s*u\.?\s*s\.?\s*c|\bina\b/i.test(catalogTagMatch[2])) continue;
+              for (const sid of part.sectionIds || []) crossTitleIds.add(sid);
+              for (const aid of part.appendixIds || []) crossTitleIds.add(aid);
+            }
+          }
+          if (crossTitleIds.size) {
+            return { valid: true, family: "cfr", authority: "cfr", title: 0, authoritySection: "", label: input, sectionIds: crossTitleIds, pathsBySection: new Map() };
+          }
+        } else if (/^ina$/i.test(catalogTagMatch[2].trim())) {
+          const refIds = new Set((corpus?.referencedUsc?.titles || []).flatMap(t => (t.sections || []).map(s => s.id)));
+          if (refIds.size) {
+            return { valid: true, family: "usc", authority: "usc", title: 0, authoritySection: "", label: "refs:ina", sectionIds: refIds, pathsBySection: new Map() };
+          }
+        }
+      }
       for (const separator of input.matchAll(/[-–—]/g)) {
         const leftText = input.slice(0, separator.index).trim();
         const rightText = input.slice(separator.index + separator[0].length).trim();
@@ -10267,32 +10706,31 @@
           (from, to) => render(label.slice(from, to), sourcePosition(from, false), sourcePosition(to, true)), { mode: "inline" });
       };
       const resolution = reference?.resolution || "unresolved";
-      if (resolution === "unresolved") {
-        const range = displayOptions?.convertedText;
-        let label = range?.label || (displayOptions?.preserveContents ? contents : statutoryLinkInaCitation(reference, sourceContext));
-        if (!label) return contents ?? escapeHtml(reference?.text || "");
-        const qualifier = !displayOptions?.preserveContents ? (String(reference.text || "").match(/(,\s*respectively,?)\s+of\b/i)?.[1] || "").replace(/,$/, /^,/.test(String(sourceContext?.referenceSourceText || "").slice(reference.end)) ? "" : ",") : "";
-        if (sourceContext?.plainText) return label + qualifier;
-        const rendered = convertedContents(label, range?.start ?? reference.start, range?.end ?? sourceContext?.referenceDisplayEnd ?? reference.end, range?.render) + escapeHtml(qualifier);
-        return profile?.preferences?.highlightInaCitationLinks === true
-          ? `<span class="citation-display-ina">${rendered}</span>` : rendered;
-      }
       const historicalSource = Boolean(sourceContext?.sourceHost?.kind === "usc" && uscSection(sourceContext.sourceHost.title || 8, sourceContext.sourceHost.section)?.historical);
-      const disposition = legalReferenceDisposition(reference);
-      const hierarchy = statutoryHierarchyInaPresentation(reference, sourceContext);
-      const crosswalk = hierarchy ? { ina: hierarchy.citation, usc: legalReferenceCitation(reference) } : disposition.historical && !disposition.available ? null : statutoryReferenceCrosswalk(reference, { ...sourceContext, allowParallelCrosswalk: true });
-      const inaCitation = historicalSource ? "" : displayOptions?.inaCitation || statutoryLinkInaCitation(reference, sourceContext);
-      const qualifier = inaCitation && !displayOptions?.preserveContents ? (String(reference.text || "").match(/(,\s*respectively,?)\s+of\b/i)?.[1] || "").replace(/,$/, /^,/.test(String(sourceContext?.referenceSourceText || "").slice(reference.end)) ? "" : ",") : "";
-      if (sourceContext?.plainText) return inaCitation && !displayOptions?.preserveContents ? inaCitation + qualifier : String(contents ?? reference.text ?? "");
-      const citation = disposition.historical && reference.family === "statutes-at-large" ? disposition.heading : reference.targetChapter ? hierarchy?.citation || legalReferenceCitation(reference) : inaCitation || legalReferenceCitation(reference);
       const displayRange = displayOptions?.convertedText;
+      const inaCitation = historicalSource ? "" : displayOptions?.inaCitation || statutoryLinkInaCitation(reference, sourceContext);
+      const qualifier = (displayRange?.label || inaCitation) && !displayOptions?.preserveContents ? (String(reference.text || "").match(/(,\s*respectively,?)\s+of\b/i)?.[1] || "").replace(/,$/, /^,/.test(String(sourceContext?.referenceSourceText || "").slice(reference.end)) ? "" : ",") : "";
+      if (sourceContext?.plainText) {
+        if (displayRange?.label) return displayRange.label + qualifier;
+        return inaCitation && !displayOptions?.preserveContents ? inaCitation + qualifier : String(contents ?? reference.text ?? "");
+      }
       const displayedContents = (displayRange
         ? convertedContents(displayRange.label, displayRange.start, displayRange.end, displayRange.render)
         : inaCitation ? displayOptions?.preserveContents ? contents
-          : convertedContents(inaCitation, reference.start, sourceContext?.referenceDisplayEnd ?? reference.end) : contents) + escapeHtml(qualifier);
-      const convertedToIna = Boolean(inaCitation && displayOptions?.isInaConversion !== false && !/^INA\s+\d/i.test(String(reference.text || "").trim()) && ["usc", "ina"].includes(reference.family));
+          : convertedContents(inaCitation, reference.start, sourceContext?.referenceDisplayEnd ?? reference.end) : (contents ?? escapeHtml(reference?.text || ""))) + escapeHtml(qualifier);
+      const convertedToIna = Boolean((displayRange?.label || inaCitation) && displayOptions?.isInaConversion !== false && !/^INA\s+\d/i.test(String(reference.text || "").trim()) && ["usc", "ina"].includes(reference.family));
       const highlightInaCitation = convertedToIna && profile?.preferences?.highlightInaCitationLinks === true;
       if (sourceContext?.referenceTextOnly) return highlightInaCitation ? `<span class="citation-display-ina">${displayedContents}</span>` : displayedContents;
+      if (resolution === "unresolved") {
+        if (!reference?.citationNote && !reference?.targetEdition && reference?.historicalTargetId === undefined) return highlightInaCitation ? `<span class="citation-display-ina">${displayedContents}</span>` : displayedContents;
+        const citation = displayRange?.label || inaCitation || legalReferenceCitation(reference);
+        const classes = `statute-citation-link legal-reference-link${highlightInaCitation ? " citation-display-ina" : ""} reference-unavailable`;
+        return `<span class="${classes}" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="legalReferencePopover" data-legal-reference data-reference-family="${escapeHtml(reference.family || "unknown")}" data-reference-resolution="unresolved" data-reference-status="current"${reference.historicalTargetId !== undefined ? ` data-reference-historical-target="${escapeHtml(reference.historicalTargetId)}"` : ""}${reference.targetEdition ? ` data-reference-edition="${escapeHtml(reference.targetEdition)}"` : ""}${reference.citationNote ? ` data-reference-note="${escapeHtml(reference.citationNote)}"` : ""} data-reference-title="${escapeHtml(reference.targetTitle || "")}"${reference.targetChapter ? ` data-reference-chapter="${escapeHtml(reference.targetChapter)}"` : ""}${reference.targetSubchapter ? ` data-reference-subchapter="${escapeHtml(reference.targetSubchapter)}"` : ""} data-reference-section="${escapeHtml(reference.targetSection || "")}" data-reference-path="${escapeHtml(JSON.stringify(reference.targetPath || []))}" data-reference-url="" data-reference-citation="${escapeHtml(citation)}" data-reference-source-text="${escapeHtml(reference.text || "")}">${displayedContents}</span>`;
+      }
+      const disposition = legalReferenceDisposition(reference);
+      const hierarchy = statutoryHierarchyInaPresentation(reference, sourceContext);
+      const crosswalk = hierarchy ? { ina: hierarchy.citation, usc: legalReferenceCitation(reference) } : disposition.historical && !disposition.available ? null : statutoryReferenceCrosswalk(reference, { ...sourceContext, allowParallelCrosswalk: true });
+      const citation = disposition.historical && reference.family === "statutes-at-large" ? disposition.heading : reference.targetChapter ? hierarchy?.citation || legalReferenceCitation(reference) : inaCitation || legalReferenceCitation(reference);
       const classes = `statute-citation-link legal-reference-link${highlightInaCitation ? " citation-display-ina" : ""}${resolution === "unresolved" ? " reference-unavailable" : resolution === "official-source-only" ? " reference-official-only" : ""}${disposition.status === "omitted" ? " reference-omitted" : (disposition.status === "repealed" || disposition.historical) ? " reference-repealed" : disposition.status === "transferred" ? " reference-transferred" : ""}`;
       const localHierarchy = resolution === "local" && Boolean(reference.targetChapter);
       const localUsc = resolution === "local" && !localHierarchy && (reference.targetKind === "usc" || reference.family === "usc" || reference.family === "ina");
@@ -10360,18 +10798,20 @@
       }
       const historicalTarget = corpus?.historicalReferenceTargets?.[Number(trigger.dataset.referenceHistoricalTarget)] || (trigger.dataset.referenceEdition ? {
         heading: `${citation} (${trigger.dataset.referenceEdition} edition)`,
-        message: `This reference opens the ${trigger.dataset.referenceEdition} ${family === "cfr" ? "CFR" : ["usc", "ina"].includes(family) ? "U.S. Code" : "source"} edition. Open the official source to read that historical version.`
+        message: resolution === "unresolved"
+          ? `This citation refers to the ${trigger.dataset.referenceEdition} ${family === "cfr" ? "CFR" : ["usc", "ina"].includes(family) ? "U.S. Code" : "source"} edition. No official archive is available for that edition.`
+          : `This reference opens the ${trigger.dataset.referenceEdition} ${family === "cfr" ? "CFR" : ["usc", "ina"].includes(family) ? "U.S. Code" : "source"} edition. Open the official source to read that historical version.`
       } : null);
-      if (referenceStatus !== "current" && statuteSection?.heading) heading = statuteSection.heading;
+      if (resolution !== "unresolved" && referenceStatus !== "current" && statuteSection?.heading) heading = statuteSection.heading;
       if (historicalTarget?.heading) heading = historicalTarget.heading;
       return {
         trigger, family, resolution, title, sectionNumber, path, citation, sourceText, text, previewHtml, displayText, heading, insertionRecord,
         referenceStatus, transferCitation, historicalTarget, statuteSection, hierarchyTarget,
         sourceDiscrepancy: trigger.dataset.referenceSourceDiscrepancy || "",
         citationNote: trigger.dataset.referenceNote || "",
-        inaCitation: trigger.dataset.referenceInaCitation || "",
-        uscCitation: trigger.dataset.referenceUscCitation || "",
-        url: trigger.dataset.referenceUrl || ""
+        inaCitation: resolution === "unresolved" ? "" : trigger.dataset.referenceInaCitation || "",
+        uscCitation: resolution === "unresolved" ? "" : trigger.dataset.referenceUscCitation || "",
+        url: resolution === "unresolved" ? "" : trigger.dataset.referenceUrl || ""
       };
     }
 
@@ -11087,6 +11527,7 @@
     }
 
     function legalReferenceStatusWarning(context) {
+      if (context.resolution === "unresolved") return "";
       const historicalTarget = context.historicalTarget;
       const status = context.referenceStatus;
       if (!historicalTarget && context.statuteSection && statuteStatus(context.statuteSection) !== "current") {
@@ -11108,7 +11549,7 @@
       clearTimeout(state.legalReferencePreviewTimer);
       clearTimeout(state.legalReferenceCloseTimer);
       state.legalReferenceContext = { ...context, sourceRoot: footnoteScope(trigger), pinned };
-      const citationUrl = safeUrl(context.url);
+      const citationUrl = context.resolution === "unresolved" ? "" : safeUrl(context.url);
       const setCitationLink = (element, citation) => {
         element.textContent = citation;
         if (citationUrl) {
@@ -11151,7 +11592,12 @@
       els.openLegalReferenceFocusedButton.disabled = context.family === "footnote" || (!hasLocalText && !hasLocalIndex);
       updateLegalReferenceInsertButton(state.legalReferenceContext);
       const warning = legalReferenceStatusWarning(context);
-      const contents = context.previewHtml || (context.text ? `<pre>${escapeHtml(context.displayText || context.text)}</pre>` : `<p class="legal-reference-popover-message">${escapeHtml(hasLocalIndex ? "Open this citation to browse its table of contents." : context.resolution === "unresolved" ? "No exact target could be determined from the source wording." : "This authority’s text is not included in the offline corpus.")}</p>`);
+      const fallbackMessage = hasLocalIndex
+        ? "Open this citation to browse its table of contents."
+        : context.resolution === "unresolved"
+          ? (context.citationNote ? "" : "No exact target could be determined from the source wording.")
+          : "This authority’s text is not included in the offline corpus.";
+      const contents = context.previewHtml || (context.text ? `<pre>${escapeHtml(context.displayText || context.text)}</pre>` : (fallbackMessage ? `<p class="legal-reference-popover-message">${escapeHtml(fallbackMessage)}</p>` : ""));
       els.legalReferencePopoverContent.innerHTML = warning + contents;
       if (context.citationNote) els.legalReferencePopoverContent.insertAdjacentHTML("afterbegin", `<p class="legal-reference-popover-message">${escapeHtml(context.citationNote)}</p>`);
       if (context.sourceDiscrepancy) els.legalReferencePopoverContent.insertAdjacentHTML("afterbegin", `<p class="legal-reference-popover-message">${escapeHtml(context.sourceDiscrepancy)} <a href="https://www.govinfo.gov/content/pkg/COMPS-10577/pdf/COMPS-10577.pdf" target="_blank" rel="noopener noreferrer">View the Amerasian provision in Public Law 100-202.</a></p>`);
@@ -11222,6 +11668,7 @@
 
     function handleLegalReferenceClick(trigger) {
       const context = legalReferenceContextForElement(trigger);
+      if (context?.resolution === "unresolved") return openLegalReferencePopover(trigger, true);
       const action = referenceClickAction(context);
       closeLegalReferencePopover(true);
       if (action === "split" && openLegalReferenceInFocusedCitationMode(context)) return true;
@@ -12254,7 +12701,7 @@
       }).join("");
     }
 
-    function renderHierarchyRows(nodeIds) {
+    function renderHierarchyRows(nodeIds, options = {}) {
       return (nodeIds || []).map(nodeId => {
         const node = authorityHierarchyNodes.get(nodeId);
         if (!node) return "";
@@ -12265,11 +12712,12 @@
         const expanded = expandable && state.hierarchyExpanded.has(node.id);
         const statusReplacesHeading = hierarchyStatusReplacesHeading(node);
         const markers = hierarchyNoteMarkers(node);
+        const rowCitation = options?.qualifyAuthority && node.kind === "title" ? hierarchyNodeCitation(node) : hierarchyRowCitation(node);
         const heading = statusReplacesHeading
           ? `<span>${hierarchyStatusBadge(node, true)}${markers}</span>`
           : `<span class="hierarchy-heading-with-status">${hierarchyStatusBadge(node, true)} <span class="hierarchy-heading">${escapeHtml(navigationTitleCase(node.authority === "cfr" ? cfrHeadingDisplayText(node.heading || hierarchyNodeCitation(node)) : node.heading || hierarchyNodeCitation(node)))}${markers}</span></span>`;
-        const label = node.kind === "subject-group" ? `<span class="hierarchy-heading hierarchy-topic-heading">${escapeHtml(hierarchyRowCitation(node))}${markers}</span>` : `<span class="hierarchy-citation">${escapeHtml(hierarchyRowCitation(node))}</span>${heading}`;
-        return globalThis.INASearchStartup.hierarchyRowHtml({ id: node.id, citation: hierarchyRowCitation(node), label, size: rowSize, expandable, expanded, interactiveLabel: !!markers, navigationLabel: `${hierarchyRowCitation(node)} ${navigationTitleCase(node.authority === "cfr" ? cfrHeadingDisplayText(node.heading || hierarchyNodeCitation(node)) : node.heading || hierarchyNodeCitation(node))}`, children: expanded ? renderHierarchyRows(node.children) : "" });
+        const label = node.kind === "subject-group" ? `<span class="hierarchy-heading hierarchy-topic-heading">${escapeHtml(rowCitation)}${markers}</span>` : `<span class="hierarchy-citation">${escapeHtml(rowCitation)}</span>${heading}`;
+        return globalThis.INASearchStartup.hierarchyRowHtml({ id: node.id, citation: rowCitation, label, size: rowSize, expandable, expanded, interactiveLabel: !!markers, navigationLabel: `${rowCitation} ${navigationTitleCase(node.authority === "cfr" ? cfrHeadingDisplayText(node.heading || hierarchyNodeCitation(node)) : node.heading || hierarchyNodeCitation(node))}`, children: expanded ? renderHierarchyRows(node.children) : "" });
       }).join("");
     }
 
@@ -12315,19 +12763,109 @@
     }
 
     function hierarchyActionRowIds(rootId) {
-      if (rootId === "referenced-usc") return (corpus?.referencedUsc?.titles || []).map(title => `usc:title:${title.number}`);
+      const buckets = state?.homeTocBuckets || authorityHierarchyNodes?._homeTocBuckets;
+      if (rootId === "home-8cfr") return buckets?.direct8CfrChapterIds || authorityHierarchyNodes.get("cfr:title:8")?.children || [];
+      if (rootId === "home-other-usc") return buckets?.otherDirectUscTitleIds || [];
+      if (rootId === "home-other-cfr") return buckets?.otherDirectCfrTitleIds || [];
+      if (rootId === "home-direct-usc") return buckets?.allDirectUscTitleIds || (authorityHierarchyNodes.has("usc:title:8") ? ["usc:title:8"] : []);
+      if (rootId === "home-direct-cfr") return buckets?.allDirectCfrTitleIds || (authorityHierarchyNodes.has("cfr:title:8") ? ["cfr:title:8"] : []);
+      if (rootId === "home-referenced" || rootId === "referenced-usc") {
+        return buckets?.referencedRowIds || [
+          ...(corpus?.referencedUsc?.titles || []).map(title => `usc:title:${title.number}`),
+          ...(authorityHierarchyNodes.get("cfr:root")?.children || []).filter(id => Number(authorityHierarchyNodes.get(id)?.number) !== 8)
+        ];
+      }
       return rootId ? authorityHierarchyNodes.get(rootId)?.children || [] : hierarchyPageNodeIds(state.citation);
     }
 
     function hierarchyPageRowsHtml(result) {
-      const rowIds = hierarchyPageNodeIds(result);
-      const rows = rowIds.length ? `<div class="hierarchy-list" role="list">${renderHierarchyRows(rowIds)}</div>` : `<p class="hierarchy-empty">No immediate child units are included in this edition.</p>`;
-      const pageRows = rows;
-      if (!isStackedHome(result)) return pageRows;
+      if (!isStackedHome(result)) {
+        const rowIds = hierarchyPageNodeIds(result);
+        return rowIds.length ? `<div class="hierarchy-list" role="list">${renderHierarchyRows(rowIds)}</div>` : `<p class="hierarchy-empty">No immediate child units are included in this edition.</p>`;
+      }
+
+      const prioritize = typeof profile === "undefined" || profile?.preferences?.prioritizeInaAnd8Cfr !== false;
+      const buckets = state?.homeTocBuckets || authorityHierarchyNodes?._homeTocBuckets || {
+        hasDirectTitle8Usc: authorityHierarchyNodes.has("usc:title:8"),
+        direct8UscChapterIds: authorityHierarchyNodes.get("usc:title:8")?.children || [],
+        directInaTitleIds: authorityHierarchyNodes.get("ina:root")?.children || [],
+        direct8CfrChapterIds: authorityHierarchyNodes.get("cfr:title:8")?.children || [],
+        otherDirectUscTitleIds: [],
+        otherDirectCfrTitleIds: [],
+        allDirectUscTitleIds: authorityHierarchyNodes.has("usc:title:8") ? ["usc:title:8"] : [],
+        allDirectCfrTitleIds: authorityHierarchyNodes.has("cfr:title:8") ? ["cfr:title:8"] : [],
+        referencedRowIds: [
+          ...(corpus?.referencedUsc?.titles || []).map(title => `usc:title:${title.number}`),
+          ...(authorityHierarchyNodes.get("cfr:root")?.children || []).filter(id => Number(authorityHierarchyNodes.get(id)?.number) !== 8)
+        ]
+      };
+
+      const renderSection = ({ headingId, sourceLabel = "", sourceUrl = "", title, subtitle, actionRootId, rows, qualifyAuthority = false }) => {
+        if (!rows?.length) return "";
+        const sourceHtml = sourceLabel && sourceUrl ? authoritySourceLink(sourceLabel, sourceUrl) : "";
+        return `<section class="home-cfr-index" aria-labelledby="${headingId}"><header class="authority-browse-header">${sourceHtml}<h2 class="authority-browse-title" id="${headingId}">${escapeHtml(title)}</h2><div class="authority-browse-footer"><p class="authority-browse-meta">${escapeHtml(subtitle)}</p></div>${hierarchyPageActions(actionRootId)}</header><div class="hierarchy-list" role="list" aria-label="${escapeHtml(title)} index">${renderHierarchyRows(rows, { qualifyAuthority })}</div></section>`;
+      };
+
+      const referencedSection = renderSection({
+        headingId: "homeReferencedTitle",
+        title: "Referenced Material",
+        subtitle: "Provisions included via citation and authority tags",
+        actionRootId: "home-referenced",
+        rows: buckets.referencedRowIds,
+        qualifyAuthority: true
+      });
+
+      if (prioritize) {
+        const primaryRows = result?.hierarchyNodeId === "ina:root" ? buckets.directInaTitleIds : buckets.direct8UscChapterIds;
+        const topList = primaryRows.length
+          ? `<div class="hierarchy-list" role="list">${renderHierarchyRows(primaryRows)}</div>`
+          : `<p class="hierarchy-empty">No immediate child units are included in this edition.</p>`;
+        const cfr8Node = authorityHierarchyNodes.get("cfr:title:8");
+        const cfr8Section = renderSection({
+          headingId: "home8CfrTitle",
+          sourceLabel: "eCFR",
+          sourceUrl: hierarchyOfficialUrl(cfr8Node) || "https://www.ecfr.gov/current/title-8",
+          title: "8 CFR",
+          subtitle: navigationTitleCase(cfr8Node?.heading || "Aliens and Nationality"),
+          actionRootId: "home-8cfr",
+          rows: buckets.direct8CfrChapterIds
+        });
+        const otherUscSection = renderSection({
+          headingId: "homeOtherUscTitle",
+          sourceLabel: "House U.S. Code",
+          sourceUrl: "https://uscode.house.gov",
+          title: "Other U.S. Code",
+          subtitle: "Included titles from the United States Code",
+          actionRootId: "home-other-usc",
+          rows: buckets.otherDirectUscTitleIds
+        });
+        const otherCfrSection = renderSection({
+          headingId: "homeOtherCfrTitle",
+          sourceLabel: "eCFR",
+          sourceUrl: "https://www.ecfr.gov/current",
+          title: "Other CFR",
+          subtitle: "Included titles from the Code of Federal Regulations",
+          actionRootId: "home-other-cfr",
+          rows: buckets.otherDirectCfrTitleIds
+        });
+        return `${topList}${cfr8Section}${otherUscSection}${otherCfrSection}${referencedSection}`;
+      }
+
+      // Prioritize INA and 8CFR OFF: U.S. Code titles -> CFR titles -> Referenced Material
+      const directUscList = buckets.allDirectUscTitleIds.length
+        ? `<div class="hierarchy-list" role="list">${renderHierarchyRows(buckets.allDirectUscTitleIds)}</div>`
+        : `<p class="hierarchy-empty">No direct U.S. Code titles are included in this edition.</p>`;
       const cfrRoot = authorityHierarchyNodes.get("cfr:root");
-      const relatedTitles = (corpus?.referencedUsc?.titles || []).map(title => `usc:title:${title.number}`);
-      const related = relatedTitles.length ? `<section class="home-cfr-index" aria-labelledby="homeRelatedUscTitle"><header class="authority-browse-header"><h2 class="authority-browse-title" id="homeRelatedUscTitle">Referenced U.S. Code</h2><div class="authority-browse-footer"><p class="authority-browse-meta">Sections cited by the statutory text of the INA</p></div>${hierarchyPageActions("referenced-usc")}</header><div class="hierarchy-list" role="list" aria-label="Referenced U.S. Code index">${renderHierarchyRows(relatedTitles)}</div></section>` : "";
-      return `${pageRows}<section class="home-cfr-index" aria-labelledby="homeCfrTitle"><header class="authority-browse-header">${authoritySourceLink("eCFR", hierarchyOfficialUrl(cfrRoot))}<h2 class="authority-browse-title" id="homeCfrTitle">CFR</h2><div class="authority-browse-footer"><p class="authority-browse-meta">Code of Federal Regulations</p></div>${hierarchyPageActions("cfr:root")}</header><div class="hierarchy-list" role="list" aria-label="CFR index">${renderHierarchyRows(cfrRoot?.children || [])}</div></section>${related}`;
+      const directCfrSection = renderSection({
+        headingId: "homeCfrTitle",
+        sourceLabel: "eCFR",
+        sourceUrl: hierarchyOfficialUrl(cfrRoot) || "https://www.ecfr.gov/current",
+        title: "CFR",
+        subtitle: "Code of Federal Regulations",
+        actionRootId: "home-direct-cfr",
+        rows: buckets.allDirectCfrTitleIds
+      });
+      return `${directUscList}${directCfrSection}${referencedSection}`;
     }
 
     function handleHierarchyPageActions(event) {
@@ -12356,31 +12894,46 @@
         state.query = result.label;
         if (els.search.value.trim()) els.search.value = result.label;
       }
-      const node = authorityHierarchyNodes.get(result?.hierarchyNodeId);
-      const pageKey = result?.level === "hierarchy-matches" ? `matches:${result.label}` : `${isStackedHome(result) ? "home:" : ""}${node?.id || ""}`;
+      const stackedHome = isStackedHome(result);
+      const prioritize = typeof profile === "undefined" || profile?.preferences?.prioritizeInaAnd8Cfr !== false;
+      const unprioritizedHome = stackedHome && !prioritize;
+      const node = authorityHierarchyNodes.get(unprioritizedHome ? "usc:root" : result?.hierarchyNodeId);
+      const pageKey = result?.level === "hierarchy-matches"
+        ? `matches:${result.label}`
+        : `${stackedHome ? (prioritize ? "home:" : "home:unprioritized:") : ""}${node?.id || ""}`;
       if (state.hierarchyPageNodeId !== pageKey || state.pendingHierarchyExpanded) {
         state.hierarchyPageNodeId = pageKey;
-        if (isStackedHome(result)) {
+        if (stackedHome) {
           if (state.pendingHierarchyExpanded) state.homeHierarchyExpanded = new Set(state.pendingHierarchyExpanded);
           state.hierarchyExpanded = state.homeHierarchyExpanded;
         } else state.hierarchyExpanded = new Set(state.pendingHierarchyExpanded || []);
         state.pendingHierarchyExpanded = null;
       }
-      const rowIds = hierarchyPageNodeIds(result);
-      const sourceUrl = hierarchyOfficialUrl(node || authorityHierarchyNodes.get(rowIds[0])) || result?.url;
-      const title = result?.level === "hierarchy-matches" ? result.heading : hierarchyNodeCitation(node);
-      const heading = result?.level === "hierarchy-matches" ? result.message : node?.heading || result?.heading || "";
+      const rowIds = unprioritizedHome
+        ? ((state?.homeTocBuckets || authorityHierarchyNodes?._homeTocBuckets)?.allDirectUscTitleIds || (authorityHierarchyNodes.has("usc:title:8") ? ["usc:title:8"] : []))
+        : hierarchyPageNodeIds(result);
+      const sourceUrl = unprioritizedHome
+        ? "https://uscode.house.gov"
+        : (hierarchyOfficialUrl(node || authorityHierarchyNodes.get(rowIds[0])) || result?.url);
+      const title = unprioritizedHome
+        ? "U.S. Code"
+        : (result?.level === "hierarchy-matches" ? result.heading : hierarchyNodeCitation(node));
+      const heading = unprioritizedHome
+        ? "United States Code"
+        : (result?.level === "hierarchy-matches" ? result.message : node?.heading || result?.heading || "");
       const expandableCount = rowIds.filter(id => authorityHierarchyNodes.get(id)?.children?.length).length;
       els.authorityBrowseHeader.hidden = false;
       els.resultsPanel.setAttribute("aria-labelledby", "authorityBrowseTitle");
-      const headerHtml = `${cfrPartAlternativesHtml(node)}${authorityBrowseHeading({
-        sourceLabel: hierarchySourceLabel(result.type), sourceUrl,
-        title, meta: navigationTitleCase(node?.authority === "cfr" ? cfrHeadingDisplayText(heading) : heading), markers: hierarchyNoteMarkers(node)
-      })}${expandableCount ? hierarchyPageActions(node?.id) : ""}`;
+      const actionTargetId = unprioritizedHome ? "home-direct-usc" : node?.id;
+      const headerHtml = `${unprioritizedHome ? "" : cfrPartAlternativesHtml(node)}${authorityBrowseHeading({
+        sourceLabel: unprioritizedHome ? "House U.S. Code" : hierarchySourceLabel(result.type), sourceUrl,
+        title, meta: navigationTitleCase(node?.authority === "cfr" ? cfrHeadingDisplayText(heading) : heading), markers: unprioritizedHome ? "" : hierarchyNoteMarkers(node)
+      })}${expandableCount ? hierarchyPageActions(actionTargetId) : ""}`;
       els.resultList.setAttribute("role", "group");
-      els.resultList.setAttribute("aria-label", `${title}${isStackedHome(result) ? " and CFR" : ""} index`);
+      els.resultList.setAttribute("aria-label", `${title}${stackedHome ? (prioritize ? " and 8 CFR" : " and CFR") : ""} index`);
       const rowsHtml = hierarchyPageRowsHtml(result);
-      if (!globalThis.INASearchStartup.adoptOpeningIndex(isStackedHome(result) ? node?.id : "", headerHtml, rowsHtml)) {
+      const openingKey = stackedHome ? (prioritize ? node?.id : "home:unprioritized") : "";
+      if (!globalThis.INASearchStartup.adoptOpeningIndex(openingKey, headerHtml, rowsHtml)) {
         els.authorityBrowseHeader.innerHTML = headerHtml;
         els.resultList.innerHTML = rowsHtml;
       }
@@ -12430,8 +12983,22 @@
       return safe ? `<button class="button primary" data-open-url="${escapeHtml(safe)}"${citation ? ` data-legal-action-citation="${escapeHtml(citation)}"` : ""}>↗ ${escapeHtml(label)}</button>` : "";
     }
 
+    function extendedCorpusHeadingBadgeHtml(record) {
+      if (record?._tier !== "extended") return "";
+      return `<span class="corpus-tier-badge extended" tabindex="0" aria-label="Extended corpus warning">⚠ Extended<span class="hover-tooltip" role="tooltip">This section is outside INASearch's reviewed core corpus. Extended material cannot be reviewed to the same standard and is more likely to have broken links or parsing issues.</span></span>`;
+    }
+
     function renderDetail(record) {
       if (!record) return;
+      if (record.item?._deferredShardId && corpus?._lruHydrator) {
+        els.detail.innerHTML = `<div class="detail-content"><p class="eyebrow">Loading cached section</p><h2 class="detail-title">${escapeHtml(record.title || record.cite || "")}</h2></div>`;
+        void corpus._lruHydrator.ensureRecordHydrated(record.item).then(() => {
+          renderDetail(record);
+        }).catch(error => {
+          els.detail.innerHTML = `<div class="detail-content"><div class="notice danger">${escapeHtml(error?.message || String(error))}</div></div>`;
+        });
+        return;
+      }
       closeLegalReferencePopover(true);
       hydrateLegalReferences(record.item);
       if (!["usc", "cfr", "cfr-appendix"].includes(record.kind)) setStatuteNavigationVisible(false);
@@ -13573,7 +14140,7 @@
     }
 
     let legalCitationHoverHost = null;
-    const LEGAL_CITATION_INTERACTIVE_SELECTOR = "a, button, input, textarea, select, summary, [contenteditable], [data-scoped-definition-ids], [data-definition-reference]";
+    const LEGAL_CITATION_INTERACTIVE_SELECTOR = "a, button, input, textarea, select, summary, [contenteditable], [data-legal-reference], [data-scoped-definition-ids], [data-definition-reference]";
 
     function legalCitationSelectionForElement(element) {
       if (element?.closest?.(".inline-source-footnote, .cfr-footnote, .house-editorial-footnotes, .legal-reference-preview-footnotes")) return null;
@@ -13804,9 +14371,13 @@
       // Stop the previous animation before measuring the new destination.
       // An absolute position cannot accumulate a delta on its old endpoint.
       cancelLegalReaderScroll(root);
+      const left = root === window ? window.scrollX : root.scrollLeft;
+      if (anchor?.matches?.("[data-statute-start], [data-cfr-start]") && anchor.ownerDocument) {
+        root.scrollTo({ top: 0, left, behavior: "instant" });
+        return;
+      }
       const delta = anchor.getBoundingClientRect().top - statuteJumpLine(anchor);
       const top = root === window ? window.scrollY : root.scrollTop;
-      const left = root === window ? window.scrollX : root.scrollLeft;
       const destination = Math.max(0, top + delta);
       if (!instant && !focusedPane && animatedCitationJumpsEnabled()) animateLegalReaderScroll(root, destination, left, () => {
         if (!anchor.isConnected) return;
@@ -14371,13 +14942,9 @@
       return Boolean(root?.querySelector('.statute-body[aria-busy="true"], .cfr-body[aria-busy="true"]'));
     }
 
-    function largeLegalBody(values) {
-      const pending = [...values];
-      for (let count = 0; pending.length; count++) {
-        if (count >= 64) return true;
-        const item = pending.pop();
-        pending.push(...(item.children || item.blocks || []));
-      }
+    function largeLegalBody() {
+      // Render sections in a single synchronous DOM commit so readers never
+      // shift across progressive frames before scrolling.
       return false;
     }
 
@@ -14885,7 +15452,7 @@
           return path.length === citationTargetPath.length && path.every((token, index) => normCitationPart(token) === normCitationPart(citationTargetPath[index]));
         });
         if (target) { target.classList.add(target.dataset.statutePath ? "target" : "citation-target"); target.setAttribute("aria-label", "Citation target"); if (target.dataset.statuteInlinePath) target.setAttribute("data-statute-inline-target", ""); }
-        $(".detail-heading-actions", els.detail).innerHTML = openButton(officialTextFragment(section.url, citationTargetPath), "Open in House.gov", `${citationBase}${canonicalPath(citationTargetPath)}`);
+        $(".detail-heading-actions", els.detail).innerHTML = `${typeof extendedCorpusHeadingBadgeHtml === "function" ? extendedCorpusHeadingBadgeHtml(section) : ""}${openButton(officialTextFragment(section.url, citationTargetPath), "Open in House.gov", `${citationBase}${canonicalPath(citationTargetPath)}`)}`;
         renderStatuteNavigation(section, navigationPath);
         const paneId = state.focusedActivePaneId, scrollRequest = legalReaderScrollRequest();
         requestAnimationFrame(() => runInFocusedPane(paneId, () => { if (legalReaderScrollRequestIsCurrent(scrollRequest)) scrollToRenderedStatuteTarget(); }));
@@ -14911,7 +15478,7 @@
         ${Number(section.title || 8) !== 8 && section.source?.edition ? `<p class="source-banner">U.S. Code ${escapeHtml(section.source.edition)} edition · Current through ${escapeHtml(section.source.currentThrough || "")}</p>` : ""}
         `);
       els.detail.innerHTML = `<div class="detail-content" data-statute-start>${presentationKey}${Number(section.title || 8) === 8 && section.section === "1252c" ? '<div class="source-banner"><span class="hierarchy-status not-in-ina">Not in INA</span> This provision was enacted separately as AEDPA § 439. It has no INA section number; its citation is 8 U.S.C. 1252c.</div>' : ""}
-        <div class="detail-heading-row legal-reader-heading"><div class="detail-heading-citation">${statuteReaderCitationHtml(section, selectedTransferTarget, mapping)}</div><div class="detail-heading-title"><h2 class="detail-title">${linkifyStatutoryText(section.heading || `Section ${section.section}`, section.headingReferences || [], 0, undefined, searchTarget?.kind === "heading" ? searchTarget.match : null, section.headingFootnoteReferences || [], headingReferenceContext)}</h2></div><div class="detail-heading-actions">${openButton(officialTextFragment(section.url, citationTargetPath), "Open in House.gov", `${citationBase}${canonicalPath(citationTargetPath)}`)}</div></div>
+        <div class="detail-heading-row legal-reader-heading"><div class="detail-heading-citation">${statuteReaderCitationHtml(section, selectedTransferTarget, mapping)}</div><div class="detail-heading-title"><h2 class="detail-title">${linkifyStatutoryText(section.heading || `Section ${section.section}`, section.headingReferences || [], 0, undefined, searchTarget?.kind === "heading" ? searchTarget.match : null, section.headingFootnoteReferences || [], headingReferenceContext)}</h2></div><div class="detail-heading-actions">${typeof extendedCorpusHeadingBadgeHtml === "function" ? extendedCorpusHeadingBadgeHtml(section) : ""}${openButton(officialTextFragment(section.url, citationTargetPath), "Open in House.gov", `${citationBase}${canonicalPath(citationTargetPath)}`)}</div></div>
         ${section.preamble && !section.childTextOffsets ? `<p class="statute-preamble">${linkifyStatutoryText(section.preamble, section.preambleReferences || [], 0, undefined, searchTarget?.kind === "preamble" ? searchTarget.match : null, section.preambleFootnoteReferences || [], preambleReferenceContext)}</p>` : ""}
         ${legalAugmentationSlotHtml("usc", Number(section.title || 8), section.section, [], citationBase)}
         <div class="statute-body">${sliced ? "" : section.childTextOffsets ? orderedSectionBody() : (section.body || []).map(node => renderStatutoryNode(node, citationTargetPath, [], 0, searchTarget, citationBase, section.id, baseDefinitionContext)).join("")}</div>
@@ -14930,6 +15497,13 @@
         renderInsertedReferenceGroups(els.detail);
         renderInlineLegalNotes();
         renderStatuteNavigation(section, navigationPath);
+        syncStatuteNavigationOffset();
+        if (!citationTargetPath.length && !searchTarget && !state.restoringLegalHistory && !state.focusedPaneContext?.restoringReadingPosition && !state.shareViewPreview && !state.copyActionPreview) {
+          const pane = typeof focusedPaneById === "function" ? focusedPaneById(state.focusedActivePaneId) : null;
+          const root = pane?.scrollRoot || window;
+          cancelLegalReaderScroll(root);
+          root.scrollTo({ top: 0, left: root === window ? window.scrollX : root.scrollLeft, behavior: "instant" });
+        }
         const paneId = state.focusedActivePaneId;
         const scrollRequest = legalReaderScrollRequest();
         requestAnimationFrame(() => runInFocusedPane(paneId, () => {
@@ -15849,7 +16423,7 @@
       const existingBody = $(".cfr-body", els.detail);
       if (citationResult && !searchTarget?.kind && updateRenderedCfrBody(existingBody, section, targetPath, searchTarget?.blockPath)) {
         $(".legal-unit-section-trigger", els.detail)?.classList.remove("citation-target");
-        $(".detail-heading-actions", els.detail).innerHTML = openButton(cfrOfficialTextFragment(section, citationResult.path || []), "Current eCFR", `${citationBase}${canonicalPath(citationResult.path || [])}`);
+        $(".detail-heading-actions", els.detail).innerHTML = `${typeof extendedCorpusHeadingBadgeHtml === "function" ? extendedCorpusHeadingBadgeHtml(section) : ""}${openButton(cfrOfficialTextFragment(section, citationResult.path || []), "Current eCFR", `${citationBase}${canonicalPath(citationResult.path || [])}`)}`;
         renderCfrNavigation(section, citationResult.path || []);
         const paneId = state.focusedActivePaneId;
         const scrollRequest = legalReaderScrollRequest();
@@ -15857,13 +16431,20 @@
         return;
       }
       const sliced = largeLegalBody(section.blocks || []);
-      els.detail.innerHTML = `<div class="detail-content" data-cfr-start>${cfrSectionFamilyHtml(section)}${cfrSectionTitleAlternativesHtml(section)}<div class="detail-heading-row legal-reader-heading"><div class="detail-heading-citation">${legalUnitTriggerHtml("cfr", section.id, [], citationBase, escapeHtml(citationBase), "legal-unit-section-trigger")}</div><div class="detail-heading-title"><h2 class="detail-title">${linkifyCfrText(section.heading || cite, section.headingReferences || [], 0, undefined, searchTarget?.kind === "heading" ? searchTarget.match : null, headingReferenceContext)}</h2></div><div class="detail-heading-actions">${openButton(cfrOfficialTextFragment(section, citationResult?.path || []), "Current eCFR", `${citationBase}${canonicalPath(citationResult?.path || [])}`)}</div></div>${legalAugmentationSlotHtml("cfr", section.title, section.section || section.label, [], citationBase, "div", headingInsertionLocator)}<div class="cfr-body">${sliced ? "" : renderCfrBody(section, targetPath, searchTarget, citationBase, baseDefinitionContext)}</div><details class="regulation-source-details"><summary>Source details</summary><div class="source-banner">This regulation text is from the eCFR edition current through ${escapeHtml(currentThrough)}. Use “Current eCFR” to check for changes.${part?.authority ? `<br><strong>Authority:</strong> ${linkifyCfrText(part.authority, part.authorityReferences || [])}` : ""}${part?.source ? `<br><strong>Source:</strong> ${linkifyCfrText(part.source, part.sourceReferences || [])}` : ""}</div></details></div>`;
+      els.detail.innerHTML = `<div class="detail-content" data-cfr-start>${cfrSectionFamilyHtml(section)}${cfrSectionTitleAlternativesHtml(section)}<div class="detail-heading-row legal-reader-heading"><div class="detail-heading-citation">${legalUnitTriggerHtml("cfr", section.id, [], citationBase, escapeHtml(citationBase), "legal-unit-section-trigger")}</div><div class="detail-heading-title"><h2 class="detail-title">${linkifyCfrText(section.heading || cite, section.headingReferences || [], 0, undefined, searchTarget?.kind === "heading" ? searchTarget.match : null, headingReferenceContext)}</h2></div><div class="detail-heading-actions">${typeof extendedCorpusHeadingBadgeHtml === "function" ? extendedCorpusHeadingBadgeHtml(section) : ""}${openButton(cfrOfficialTextFragment(section, citationResult?.path || []), "Current eCFR", `${citationBase}${canonicalPath(citationResult?.path || [])}`)}</div></div>${legalAugmentationSlotHtml("cfr", section.title, section.section || section.label, [], citationBase, "div", headingInsertionLocator)}<div class="cfr-body">${sliced ? "" : renderCfrBody(section, targetPath, searchTarget, citationBase, baseDefinitionContext)}</div><details class="regulation-source-details"><summary>Source details</summary><div class="source-banner">This regulation text is from the eCFR edition current through ${escapeHtml(currentThrough)}. Use “Current eCFR” to check for changes.${part?.authority ? `<br><strong>Authority:</strong> ${linkifyCfrText(part.authority, part.authorityReferences || [])}` : ""}${part?.source ? `<br><strong>Source:</strong> ${linkifyCfrText(part.source, part.sourceReferences || [])}` : ""}</div></details></div>`;
       const finish = () => {
         renderedCfrBodies.set($(".cfr-body", els.detail), { blocks: section.blocks, profileRevision: state.profileRevision,
           key: `${targetPath}:${(searchTarget?.blockPath || []).join(".")}`, searchTarget });
         renderInsertedReferenceGroups(els.detail);
         renderInlineLegalNotes();
         renderCfrNavigation(section, citationResult?.path || (searchTarget?.path ? componentTokens(searchTarget.path) || [] : []));
+        syncStatuteNavigationOffset();
+        if (!targetPath && !searchTarget && !state.restoringLegalHistory && !state.focusedPaneContext?.restoringReadingPosition && !state.shareViewPreview && !state.copyActionPreview) {
+          const pane = typeof focusedPaneById === "function" ? focusedPaneById(state.focusedActivePaneId) : null;
+          const root = pane?.scrollRoot || window;
+          cancelLegalReaderScroll(root);
+          root.scrollTo({ top: 0, left: root === window ? window.scrollX : root.scrollLeft, behavior: "instant" });
+        }
         const paneId = state.focusedActivePaneId;
         const scrollRequest = legalReaderScrollRequest();
         requestAnimationFrame(() => runInFocusedPane(paneId, () => {
@@ -15993,7 +16574,6 @@
     }
 
     function renderSavingMenu() {
-      renderCorpusUpdateDetails();
       const connected = state.fileConnected;
       const changed = state.profileChanged;
       const needsAttention = Boolean(state.browserSaveConflict || state.browserSaveError || state.fileSyncPending);
@@ -16018,8 +16598,8 @@
       els.highlightInaCitationLinksToggle.checked = profile.preferences.highlightInaCitationLinks === true;
       els.definedTermHighlightingToggle.checked = definedTermHighlightingEnabled();
       els.notesUseHandwrittenFontToggle.checked = profile.preferences.notesUseHandwrittenFont === true;
-      els.automaticCfrUpdatesToggle.checked = automaticCfrUpdatesEnabled();
       els.automaticStatutoryNavigationSystemToggle.checked = profile.preferences.automaticStatutoryNavigationSystem === true;
+      if (els.prioritizeInaAnd8CfrToggle) els.prioritizeInaAnd8CfrToggle.checked = profile.preferences.prioritizeInaAnd8Cfr !== false;
       els.splitAuthoritySearchPanesToggle.checked = profile.preferences.splitAuthoritySearchPanes === true;
       els.legalNavigatorVisibilitySelect.value = profile.preferences.legalNavigatorVisibility === "all" ? "all" : "single";
       els.scrollUpdatesSearchToggle.checked = profile.preferences.scrollUpdatesSearch === true;
@@ -16032,6 +16612,7 @@
       els.includeSameSectionJumpsInHistoryToggle.checked = profile.preferences.includeSameSectionJumpsInHistory !== false;
       els.pageViewOffsetInput.value = String(normalizeReadingOffsetPercent(profile.preferences.pageViewOffsetPercent));
       els.expandSearchResultsByDefaultToggle.checked = profile.preferences.expandSearchResultsByDefault !== false;
+      els.suppressContainedMatchesToggle.checked = profile.preferences.suppressContainedMatches !== false;
       els.showCfrChapterSubchapterInSearchHierarchyToggle.checked = profile.preferences.showCfrChapterSubchapterInSearchHierarchy === true;
       els.syncCfrCommonDepthFromStatuteToggle.checked = profile.preferences.syncCfrCommonDepthFromStatute !== false;
       els.persistInlineReferenceInsertionsToggle.checked = profile.preferences.persistInlineReferenceInsertions === true;
@@ -16273,6 +16854,18 @@
       markProfileChanged();
       renderSavingMenu();
       rerenderOccurrenceExpansionPreference();
+    }
+
+    function setSuppressContainedMatches(value) {
+      const next = value === true;
+      if (profile.preferences.suppressContainedMatches === next) return;
+      profile.preferences.suppressContainedMatches = next;
+      markProfileChanged();
+      renderSavingMenu();
+      const panes = state.focusedCitationMode ? state.focusedCitationPanes : [state.mainOccurrencePane];
+      for (const pane of panes) {
+        if (pane?.entry?.mode === "search-tree" && pane.entry.ast?.status === "valid") void renderStructuredSearchPane(pane);
+      }
     }
 
     function setShowCfrChapterSubchapterInSearchHierarchy(value) {
@@ -16529,23 +17122,6 @@
       return setStatuteHierarchyAuthority(citation.type, false);
     }
 
-    function automaticCfrUpdatesEnabled() {
-      return profile?.preferences?.automaticCfrUpdates === true;
-    }
-
-    function setAutomaticCfrUpdates(value) {
-      const next = value === true;
-      if (profile.preferences.automaticCfrUpdates === next) return;
-      profile.preferences.automaticCfrUpdates = next;
-      if (next) startCorpusMaintenance();
-      else stopCorpusMaintenance(true);
-      markProfileChanged();
-      renderSavingMenu();
-      toast(next
-        ? "Automatic CFR updates are on."
-        : "Automatic CFR updates are off. INASearch will use local data only.");
-    }
-
     function setDefaultStartupQuery(value) {
       const next = String(value || "").trim();
       if (next) {
@@ -16571,13 +17147,720 @@
       return true;
     }
 
+    function setPrioritizeInaAnd8Cfr(value) {
+      const next = value !== false;
+      if (profile.preferences.prioritizeInaAnd8Cfr === next) return;
+      profile.preferences.prioritizeInaAnd8Cfr = next;
+      markProfileChanged();
+      if (state.view === "search" && isStackedHome(state.citation)) {
+        renderHierarchyPage(state.citation);
+      }
+    }
+
+    function formatCorpusByteSize(bytes, signed = false) {
+      const value = Number(bytes) || 0;
+      const abs = Math.abs(value);
+      const sign = signed ? (value > 0 ? "+" : value < 0 ? "-" : "") : (value < 0 ? "-" : "");
+      if (abs === 0) return "0 KB";
+      if (abs >= 1024 * 1024) return `${sign}${(abs / (1024 * 1024)).toFixed(1)} MB`;
+      return `${sign}${Math.max(1, Math.round(abs / 1024))} KB`;
+    }
+
+    function buildOfflineFallbackCatalog() {
+      if (!corpus) return null;
+      const shards = [{ id: "embedded-core", file: "", tier: "core", cb: corpusManifest?.compressedBytes || 4_500_000, ub: corpusManifest?.uncompressedBytes || 35_000_000, sha: "" }];
+      const t8ChMap = new Map();
+      for (const sec of corpus.title8?.sections || []) {
+        const ch = String(sec.breadcrumb?.[0]?.number || "12");
+        const head = String(sec.breadcrumb?.[0]?.title || "");
+        if (!t8ChMap.has(ch)) t8ChMap.set(ch, { num: ch, heading: head, sections: [] });
+        t8ChMap.get(ch).sections.push([String(sec.section), 0, 1]);
+      }
+      const uscTitles = [{ num: "8", name: "Aliens and Nationality", pos: false, chapters: [...t8ChMap.values()] }];
+      for (const rt of corpus.referencedUsc?.titles || []) {
+        uscTitles.push({
+          num: String(rt.number),
+          name: rt.name || `Title ${rt.number}`,
+          pos: false,
+          chapters: [{ num: "1", heading: "", sections: (rt.sections || []).map(s => [String(s.section), 0, s._tier === "extended" ? 0 : 1]) }]
+        });
+      }
+      const refTargets = (corpus.referencedUsc?.titles || []).flatMap(rt => (rt.sections || []).map(s => `${rt.number}:${s.section}`));
+      const allRefIdxs = refTargets.map((_, idx) => idx);
+      for (const ch of uscTitles[0].chapters) {
+        for (const row of ch.sections) row.push([], allRefIdxs);
+      }
+      const cfrByT = new Map();
+      for (const part of corpus.cfr?.parts || []) {
+        const t = Number(part.title);
+        if (!cfrByT.has(t)) cfrByT.set(t, { num: t, name: corpus.cfr?.titleNames?.[t] || `Title ${t}`, parts: [] });
+        const secs = (part.sectionIds || []).map(id => cfrSectionIdMap.get(id)).filter(Boolean).map(s => [String(s.section), 0, s._tier === "extended" ? 0 : 1]);
+        const apps = (part.appendixIds || []).map(id => cfrAppendixIdMap.get(id)).filter(Boolean).map(a => [String(a.id), String(a.label || a.id), 0, a._tier === "extended" ? 0 : 1]);
+        const ch = (part.hierarchy || []).find(h => h.type === "chapter")?.number || "";
+        const subch = (part.hierarchy || []).find(h => h.type === "subchapter")?.number || "";
+        cfrByT.get(t).parts.push({
+          part: String(part.part),
+          ch: String(ch),
+          subch: String(subch),
+          heading: String(part.heading || ""),
+          ptar: Number(part.title) === 8 || (part.uscMappings || []).length ? ["8:*"] : [],
+          sections: secs,
+          ...(apps.length ? { appendices: apps } : {})
+        });
+      }
+      const inaCrosswalk = (corpus.inaCrosswalk || []).filter(r => r.hasEquivalent !== false && !r.isNote && (r.localSection || r.uscSection)).map(r => ({
+        ina: String(r.inaSection),
+        usc: String(r.localSection || r.uscSection),
+        title: "8",
+        ch: "12",
+        ...(r.historicalMapping ? { hist: 1 } : {})
+      }));
+      return {
+        schemaVersion: 1,
+        _offlineFallback: true,
+        corpusVersion: corpus.corpusVersion || "",
+        shards,
+        timeTargets: [],
+        uscRefTargets: refTargets,
+        inaCrosswalk,
+        uscTitles,
+        cfrTitles: [...cfrByT.values()].sort((a, b) => a.num - b.num)
+      };
+    }
+
+    async function ensureCorpusCatalogLoaded({ forceRefresh = false } = {}) {
+      if (!forceRefresh) {
+        if (state.corpusCatalog && !state.corpusCatalog._offlineFallback) return state.corpusCatalog;
+        if (window.INA_SEARCH_CORPUS_CATALOG && !window.INA_SEARCH_CORPUS_CATALOG._offlineFallback) {
+          state.corpusCatalog = window.INA_SEARCH_CORPUS_CATALOG;
+          return state.corpusCatalog;
+        }
+      }
+      if (!state.corpusCatalogPromise || forceRefresh) {
+        state.corpusCatalogPromise = (async () => {
+          const baseUrl = String(build.corpusBaseUrl || "./corpus").replace(/\/+$/, "");
+          if (forceRefresh || !state.corpusCatalog || state.corpusCatalog._offlineFallback) {
+            const cached = !forceRefresh ? await globalThis.INASearchStorage?.loadCorpusCatalog?.().catch(() => null) : null;
+            if (cached) {
+              state.corpusCatalog = cached;
+              return cached;
+            }
+          }
+          try {
+            const fetched = await globalThis.INASearchStartup.fetchBundleJson(`${baseUrl}/catalog.json.br`, forceRefresh ? { cache: "no-cache" } : undefined);
+            if (fetched?.schemaVersion === 1) {
+              state.corpusCatalog = fetched;
+              window.INA_SEARCH_CORPUS_CATALOG = fetched;
+              await globalThis.INASearchStorage?.saveCorpusCatalog?.(fetched).catch(() => {});
+              return fetched;
+            }
+          } catch {
+            const cachedFallback = await globalThis.INASearchStorage?.loadCorpusCatalog?.().catch(() => null);
+            if (cachedFallback) {
+              state.corpusCatalog = cachedFallback;
+              return cachedFallback;
+            }
+          }
+          if (!state.corpusCatalog) state.corpusCatalog = buildOfflineFallbackCatalog();
+          return state.corpusCatalog;
+        })().finally(() => { state.corpusCatalogPromise = null; });
+      }
+      return state.corpusCatalogPromise;
+    }
+
+    function currentCorpusDraftRules() {
+      if (!Array.isArray(state.corpusDraftRules)) {
+        const defaults = [...(globalThis.INASearchCorpusCatalog?.DEFAULT_CORPUS_RULES || ["8usc", "8cfr", "refs:ina", "ptar:8usc"])];
+        state.corpusDraftRules = Array.isArray(profile.preferences.corpusRules) && profile.preferences.corpusRules.length
+          ? [...profile.preferences.corpusRules]
+          : defaults;
+      }
+      return state.corpusDraftRules;
+    }
+
+    function renderCorpusTierCellHtml(row) {
+      if (!row.valid || row.empty || row.negated || !row.corpusTier) return "";
+      if (row.corpusTier === "core") return `<span class="corpus-tier-badge core">Core</span>`;
+      return `<span class="corpus-tier-badge extended" tabindex="0">⚠ Extended<span class="hover-tooltip" role="tooltip">Includes material outside INASearch's reviewed core corpus, which cannot be reviewed to the same standard and is more likely to have broken links or parsing issues.</span></span>`;
+    }
+
+    function renderCorpusSettingsTable() {
+      const tbody = $("#cachedCorpusTableBody");
+      const metaEl = $("#cachedCorpusSummaryMeta");
+      const syncBtn = $("#syncCorpusButton");
+      if (!tbody || !globalThis.INASearchCorpusCatalog) return;
+
+      const draftRules = currentCorpusDraftRules();
+      const catalogObj = state.corpusCatalog || window.INA_SEARCH_CORPUS_CATALOG || buildOfflineFallbackCatalog();
+      if (!state.corpusCatalog && !state.corpusCatalogPromise) {
+        void ensureCorpusCatalogLoaded().then(() => { if (!els.savingMenuModal.hidden) renderCorpusSettingsTable(); });
+      }
+      if (!catalogObj) {
+        tbody.innerHTML = `<tr><td colspan="7">Corpus catalog is unavailable.</td></tr>`;
+        return;
+      }
+
+      const evaluation = globalThis.INASearchCorpusCatalog.evaluateCorpusTable(catalogObj, draftRules);
+      state.corpusExpandedRows ||= new Set();
+      const activeCount = allUscSections.length + (corpus?.cfr?.sections?.length || 0) + (corpus?.cfr?.appendices?.length || 0);
+      const activeBytes = window.INA_SEARCH_MODULAR_SELECTION?.totalCompressedBytes || corpusManifest?.compressedBytes || evaluation.totalCompressedBytes;
+      const rulesChanged = JSON.stringify(draftRules.map(r => r.trim()).filter(Boolean)) !== JSON.stringify((profile.preferences.corpusRules || []).map(r => r.trim()).filter(Boolean));
+      if (metaEl) {
+        const pendingText = rulesChanged
+          ? ` · Selected: ${evaluation.totalSections.toLocaleString()} sections (${formatCorpusByteSize(evaluation.totalCompressedBytes)})`
+          : "";
+        metaEl.textContent = `Active: ${activeCount.toLocaleString()} sections (${formatCorpusByteSize(activeBytes)})${pendingText}`;
+      }
+
+      const rowsHtml = [];
+      for (const row of evaluation.rows) {
+        const idx = row.rowIndex;
+        const expanded = state.corpusExpandedRows.has(idx) && row.expandableGroups?.length > 1;
+        const expandBtn = row.expandableGroups?.length > 1
+          ? ` <button class="corpus-row-btn" type="button" data-corpus-expand-row="${idx}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "Collapse" : "Expand"} matched parts">${expanded ? "▴" : "▾"}</button>`
+          : "";
+        const secDelta = row.empty || !row.valid ? "0"
+          : `${row.netSections > 0 ? "+" : ""}${row.netSections.toLocaleString()}`;
+        const secClass = row.netSections > 0 ? "corpus-delta-pos" : row.netSections < 0 ? "corpus-delta-neg" : "";
+        const sizeText = row.empty || !row.valid ? "0 KB" : formatCorpusByteSize(row.netBytes, row.rowIndex > 0 || row.negated);
+        const scopeNote = row.normalizedToSection ? `${escapeHtml(row.label)} (whole section cached)` : escapeHtml(row.label);
+        rowsHtml.push(`<tr data-corpus-row="${idx}">
+          <td>${idx + 1}</td>
+          <td><input class="corpus-rule-input${row.negated ? " negated" : ""}${!row.valid ? " invalid" : ""}" type="text" data-corpus-rule-input="${idx}" value="${escapeHtml(row.raw)}" spellcheck="false" autocomplete="off" placeholder="e.g. 22 cfr 50-53 or -8 cfr 1200-1399" aria-label="Corpus rule ${idx + 1}"></td>
+          <td>${scopeNote}${expandBtn}</td>
+          <td>${renderCorpusTierCellHtml(row)}</td>
+          <td class="num ${secClass}">${secDelta}</td>
+          <td class="num">${escapeHtml(sizeText)}</td>
+          <td><button class="corpus-row-btn" type="button" data-corpus-remove-row="${idx}" aria-label="Remove rule ${idx + 1}">×</button></td>
+        </tr>`);
+        if (expanded) {
+          const items = row.expandableGroups.map(group => `<span class="corpus-part-match-item"><span title="${escapeHtml(group.heading)}">${escapeHtml(group.label)} (${group.sectionCount})</span><button class="corpus-row-btn" type="button" data-corpus-exclude-rule="${escapeHtml(group.excludeRule)}" data-corpus-after-row="${idx}">Exclude</button></span>`).join("");
+          rowsHtml.push(`<tr class="corpus-expanded-subrow"><td colspan="7"><div class="corpus-part-match-grid">${items}</div></td></tr>`);
+        }
+      }
+      tbody.innerHTML = rowsHtml.join("");
+
+      if (syncBtn) {
+        syncBtn.disabled = Boolean(state.corpusSyncInProgress) || !evaluation.ok || evaluation.totalSections === 0;
+        syncBtn.textContent = state.corpusSyncInProgress
+          ? "Syncing corpus..."
+          : rulesChanged
+            ? `Sync corpus (${formatCorpusByteSize(evaluation.totalCompressedBytes)})`
+            : "Sync corpus";
+      }
+    }
+
+    async function downloadAndPersistModularCorpusSelection(catalogObj, cleanedRules, { onStatus = () => {} } = {}) {
+      const evaluation = globalThis.INASearchCorpusCatalog.evaluateCorpusTable(catalogObj, cleanedRules);
+      if (!evaluation.ok) {
+        const bad = evaluation.rows.find(r => !r.valid);
+        throw new Error(bad?.error || "Fix invalid corpus rules before syncing.");
+      }
+      if (evaluation.totalSections === 0) {
+        throw new Error("The selected rules exclude all sections. Keep at least one section.");
+      }
+
+      const storage = globalThis.INASearchStorage;
+      const baseUrl = String(build.corpusBaseUrl || "./corpus").replace(/\/+$/, "");
+      const summaries = typeof storage.listCachedShardSummaries === "function"
+        ? await storage.listCachedShardSummaries()
+        : Object.fromEntries((await storage.listCachedShardIds()).map(id => [id, { shardId: id, sha256: "" }]));
+
+      const expectedMetaSha = String(catalogObj.coreMeta?.sha || "");
+      const coreMetaStale = !summaries["core-meta"] || (expectedMetaSha && summaries["core-meta"].sha256 && summaries["core-meta"].sha256 !== expectedMetaSha);
+      let updatedShardCount = 0;
+
+      if (coreMetaStale) {
+        onStatus("Downloading core metadata...");
+        const metaFile = catalogObj.coreMeta?.file || "core-meta.json.br";
+        const metaVersionParam = (expectedMetaSha || catalogObj.corpusVersion || "").slice(0, 12);
+        const metaUrl = metaVersionParam ? `${baseUrl}/${metaFile}?v=${encodeURIComponent(metaVersionParam)}` : `${baseUrl}/${metaFile}`;
+        const coreMetaObj = await globalThis.INASearchStartup.fetchBundleJson(metaUrl);
+        await storage.saveCorpusShard("core-meta", coreMetaObj, {
+          tier: "core",
+          corpusVersion: catalogObj.corpusVersion,
+          expectedUncompressedBytes: catalogObj.coreMeta?.ub,
+          expectedSha256: expectedMetaSha || undefined
+        });
+        updatedShardCount += 1;
+      }
+
+      const shardsToFetch = evaluation.requiredShards.filter(s => {
+        const cached = summaries[s.id];
+        if (!cached) return true;
+        if (s.uncompressedSha256 && cached.sha256 && cached.sha256 !== s.uncompressedSha256) return true;
+        return false;
+      });
+
+      let downloaded = 0;
+      const concurrency = 6;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < shardsToFetch.length) {
+          const shard = shardsToFetch[cursor++];
+          onStatus(`Downloading shards (${downloaded + 1} of ${shardsToFetch.length})...`);
+          const shardObj = await globalThis.INASearchStartup.fetchBundleJson(`${baseUrl}/${shard.file}`);
+          await storage.saveCorpusShard(shard.id, shardObj, {
+            tier: shard.tier,
+            corpusVersion: catalogObj.corpusVersion,
+            expectedUncompressedBytes: shard.uncompressedBytes,
+            expectedSha256: shard.uncompressedSha256 || undefined
+          });
+          downloaded += 1;
+        }
+      };
+      if (shardsToFetch.length) {
+        await Promise.all(Array.from({ length: Math.min(concurrency, shardsToFetch.length) }, worker));
+        updatedShardCount += shardsToFetch.length;
+      }
+
+      const prevSelection = window.INA_SEARCH_MODULAR_SELECTION || await storage.loadModularSelection?.().catch(() => null);
+      const prevKeysJson = JSON.stringify(prevSelection?.selectedKeys || []);
+      const nextKeys = [...evaluation.selectedKeys];
+      const selectionChanged = !prevSelection
+        || prevSelection.corpusVersion !== catalogObj.corpusVersion
+        || prevKeysJson !== JSON.stringify(nextKeys);
+
+      const selection = {
+        corpusVersion: catalogObj.corpusVersion,
+        rules: cleanedRules,
+        requiredShardIds: evaluation.requiredShardIds,
+        requiredShards: evaluation.requiredShards,
+        selectedKeys: nextKeys,
+        referencedKeys: [...evaluation.referencedKeys],
+        hasExtended: evaluation.hasExtended,
+        totalSections: evaluation.totalSections,
+        totalCompressedBytes: evaluation.totalCompressedBytes,
+        syncedAt: new Date().toISOString()
+      };
+      await storage.saveCorpusCatalog?.(catalogObj).catch(() => {});
+      await storage.saveModularSelection(selection);
+      await storage.pruneCorpusShards(evaluation.requiredShardIds);
+
+      return {
+        evaluation,
+        selection,
+        updatedShardCount,
+        changed: updatedShardCount > 0 || selectionChanged
+      };
+    }
+
+    function flushCorpusDraftRuleInputs() {
+      const tbody = $("#cachedCorpusTableBody");
+      if (!tbody) return currentCorpusDraftRules();
+      const rules = currentCorpusDraftRules();
+      for (const input of $$("[data-corpus-rule-input]", tbody)) {
+        const idx = Number(input.dataset.corpusRuleInput);
+        if (idx >= 0 && idx < rules.length) rules[idx] = input.value;
+      }
+      return rules;
+    }
+
+    function updateCorpusSettingsTableLivePreview(editedIdx = -1) {
+      const tbody = $("#cachedCorpusTableBody");
+      const metaEl = $("#cachedCorpusSummaryMeta");
+      const syncBtn = $("#syncCorpusButton");
+      if (!tbody || !globalThis.INASearchCorpusCatalog) return;
+      const catalogObj = state.corpusCatalog || window.INA_SEARCH_CORPUS_CATALOG || buildOfflineFallbackCatalog();
+      if (!catalogObj) return;
+
+      const draftRules = currentCorpusDraftRules();
+      const evaluation = globalThis.INASearchCorpusCatalog.evaluateCorpusTable(catalogObj, draftRules);
+      const activeCount = allUscSections.length + (corpus?.cfr?.sections?.length || 0) + (corpus?.cfr?.appendices?.length || 0);
+      const activeBytes = window.INA_SEARCH_MODULAR_SELECTION?.totalCompressedBytes || corpusManifest?.compressedBytes || evaluation.totalCompressedBytes;
+      const rulesChanged = JSON.stringify(draftRules.map(r => r.trim()).filter(Boolean)) !== JSON.stringify((profile.preferences.corpusRules || []).map(r => r.trim()).filter(Boolean));
+      if (metaEl) {
+        const pendingText = rulesChanged
+          ? ` · Selected: ${evaluation.totalSections.toLocaleString()} sections (${formatCorpusByteSize(evaluation.totalCompressedBytes)})`
+          : "";
+        metaEl.textContent = `Active: ${activeCount.toLocaleString()} sections (${formatCorpusByteSize(activeBytes)})${pendingText}`;
+      }
+
+      for (const row of evaluation.rows) {
+        const tr = tbody.querySelector(`tr[data-corpus-row="${row.rowIndex}"]`);
+        if (!tr) continue;
+        const input = tr.querySelector("[data-corpus-rule-input]");
+        if (input) {
+          input.classList.toggle("negated", Boolean(row.negated));
+          input.classList.toggle("invalid", !row.valid);
+          if (row.rowIndex !== editedIdx && input.value !== row.raw) input.value = row.raw;
+        }
+        const cells = tr.children;
+        if (cells.length >= 6) {
+          const expanded = state.corpusExpandedRows?.has(row.rowIndex) && row.expandableGroups?.length > 1;
+          const expandBtn = row.expandableGroups?.length > 1
+            ? ` <button class="corpus-row-btn" type="button" data-corpus-expand-row="${row.rowIndex}" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "Collapse" : "Expand"} matched parts">${expanded ? "▴" : "▾"}</button>`
+            : "";
+          const scopeNote = row.normalizedToSection ? `${escapeHtml(row.label)} (whole section cached)` : escapeHtml(row.label);
+          cells[2].innerHTML = `${scopeNote}${expandBtn}`;
+          cells[3].innerHTML = renderCorpusTierCellHtml(row);
+          const secDelta = row.empty || !row.valid ? "0" : `${row.netSections > 0 ? "+" : ""}${row.netSections.toLocaleString()}`;
+          cells[4].className = `num${row.netSections > 0 ? " corpus-delta-pos" : row.netSections < 0 ? " corpus-delta-neg" : ""}`;
+          cells[4].textContent = secDelta;
+          cells[5].textContent = row.empty || !row.valid ? "0 KB" : formatCorpusByteSize(row.netBytes, row.rowIndex > 0 || row.negated);
+        }
+      }
+
+      if (syncBtn) {
+        syncBtn.disabled = Boolean(state.corpusSyncInProgress) || !evaluation.ok || evaluation.totalSections === 0;
+        syncBtn.textContent = state.corpusSyncInProgress
+          ? "Syncing corpus..."
+          : rulesChanged
+            ? `Sync corpus (${formatCorpusByteSize(evaluation.totalCompressedBytes)})`
+            : "Sync corpus";
+      }
+    }
+
+    async function applyModularSelectionLive(selection) {
+      const assembled = await globalThis.INASearchStartup.assembleCachedModularCorpus(selection);
+      if (!assembled) throw new Error("Could not assemble cached corpus shards.");
+      if (!assembled.title8.chapterDispositions && build.title8ChapterDispositions?.sourceSha256 === assembled.sources?.title8?.sourceSha256) {
+        assembled.title8.chapterDispositions = { ...build.title8ChapterDispositions.labels };
+      }
+
+      corpus = assembled;
+      window.INA_SEARCH_CORPUS_LOAD_SOURCE = "modular-shards";
+      window.INA_SEARCH_MODULAR_SELECTION = selection;
+      window.INA_SEARCH_ACTIVE_CORPUS_RECORD = null;
+      window.INA_SEARCH_CORPUS_FULLY_LOADED = true;
+      window.INA_SEARCH_CORPUS_READY = Promise.resolve(assembled);
+      window.INA_SEARCH_CORPUS_COMPLETE = Promise.resolve(assembled);
+
+      rebuildRuntimeCorpusIndexes();
+      state.occurrenceProjection = null;
+      state.occurrenceProjectionPromise = null;
+      state.hierarchyPageNodeId = null;
+      if (state.searchWorkerClient && !state.searchWorkerClient.failed) {
+        state.searchWorkerClient.notifyCorpusChange?.(selection);
+      } else {
+        ensureSearchWorker();
+      }
+
+      reconcileStatuteRunInAnnotations();
+      reconcileCfrAnnotations();
+      resolveSavedReferenceInsertions();
+
+      if (state.view === "sources") {
+        renderSources();
+      } else if (state.view === "definitions") {
+        renderDefinitionFilterOptions();
+        renderDefinitions();
+      } else if (state.view === "search") {
+        if (!state.focusedCitationMode && (isStackedHome(state.citation) || (!String(els.search.value || "").trim() && !state.searchScopeActive))) {
+          openClearedSearchHierarchy();
+        } else if (!state.focusedCitationMode && String(els.search.value || "").trim()) {
+          applySearchQuery(els.search.value, false, true);
+        } else if (state.focusedCitationMode) {
+          for (const pane of state.focusedCitationPanes) {
+            if (pane.input?.value?.trim()) withFocusedCitationPane(pane, () => handleFocusedPaneInput(pane));
+          }
+        }
+      }
+    }
+
+    async function syncModularCorpus() {
+      if (state.corpusSyncInProgress) return;
+      const feedback = $("#corpusSyncFeedback");
+      const setStatus = (msg, kind = "") => {
+        if (!feedback) return;
+        feedback.className = `settings-input-feedback${kind ? ` ${kind}` : ""}`;
+        feedback.textContent = msg;
+      };
+
+      flushCorpusDraftRuleInputs();
+      state.corpusSyncInProgress = true;
+      renderCorpusSettingsTable();
+      try {
+        setStatus("Checking corpus catalog...");
+        const catalogObj = await ensureCorpusCatalogLoaded({ forceRefresh: true });
+        if (!catalogObj || catalogObj._offlineFallback) {
+          throw new Error("Connect to the internet to fetch the full federal corpus catalog before syncing new shards.");
+        }
+        const cleanedRules = flushCorpusDraftRuleInputs().map(r => r.trim()).filter(Boolean);
+        if (!cleanedRules.length) throw new Error("Add at least one corpus rule before syncing.");
+        const rulesChanged = JSON.stringify(cleanedRules) !== JSON.stringify((profile.preferences.corpusRules || []).map(r => r.trim()).filter(Boolean));
+
+        const result = await downloadAndPersistModularCorpusSelection(catalogObj, cleanedRules, {
+          onStatus: msg => setStatus(msg)
+        });
+
+        if (rulesChanged) {
+          profile.preferences.corpusRules = [...cleanedRules];
+          state.corpusDraftRules = [...cleanedRules];
+          markProfileChanged();
+          clearTimeout(state.saveTimer);
+          await queueProfileWrite(true);
+        }
+
+        if (!rulesChanged && !result.changed && window.INA_SEARCH_CORPUS_LOAD_SOURCE === "modular-shards") {
+          setStatus(`Corpus payloads are up to date (${result.evaluation.totalSections.toLocaleString()} sections).`, "success");
+          return;
+        }
+
+        setStatus("Updating table of contents and search index...");
+        await applyModularSelectionLive(result.selection);
+        if (window.INA_SEARCH_UPDATE_STATUS?.state === "updated") {
+          window.INA_SEARCH_UPDATE_STATUS = undefined;
+          updateCorpusStatus();
+        }
+        setStatus(`Synced ${result.evaluation.totalSections.toLocaleString()} sections.`, "success");
+      } catch (error) {
+        setStatus(error?.message || String(error), "error");
+      } finally {
+        state.corpusSyncInProgress = false;
+        renderCorpusSettingsTable();
+      }
+    }
+
+    function captureContactDevelopersContext(triggerEl = null) {
+      const pane = triggerEl ? focusedPaneForElement(triggerEl) : null;
+      const runInTarget = callback => pane ? withFocusedCitationPane(pane, callback) : callback();
+      const target = runInTarget(() => mainReaderActionTarget());
+
+      const viewedSections = [];
+      const addSectionRecord = (kind, item) => {
+        if (!item) return;
+        const citation = kind === "cfr" || kind === "cfr-appendix"
+          ? `${item.title} CFR ${item.section || item.label || ""}`.trim()
+          : (state.statuteHierarchyAuthority === "ina" && uscMapping(item)?.inaSection ? `INA ${uscMapping(item).inaSection}` : uscBase(item));
+        if (!citation || viewedSections.some(v => v.citation === citation)) return;
+        viewedSections.push({
+          citation,
+          sectionId: String(item.id || ""),
+          tier: item._tier === "extended" ? "extended" : "core",
+          shardId: String(item._shardId || "")
+        });
+      };
+
+      if (state.focusedCitationMode && Array.isArray(state.focusedCitationPanes)) {
+        for (const p of state.focusedCitationPanes) {
+          const pItem = p?.readerState?.selected?.item;
+          const pKind = p?.readerState?.selected?.kind;
+          if (pItem && ["usc", "cfr", "cfr-appendix"].includes(pKind)) addSectionRecord(pKind, pItem);
+        }
+      } else if (state.selected?.item && ["usc", "cfr", "cfr-appendix"].includes(state.selected.kind)) {
+        addSectionRecord(state.selected.kind, state.selected.item);
+      }
+
+      const selectedCitations = [];
+      let selectedExcerpt = "";
+      const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+      if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        const anchorEl = range.commonAncestorContainer?.nodeType === 1
+          ? range.commonAncestorContainer
+          : range.commonAncestorContainer?.parentElement;
+        if (anchorEl && anchorEl.closest(".detail-panel, .focused-citation-pane")) {
+          const rawText = String(sel.toString() || "").replace(/\s+/g, " ").trim();
+          if (rawText) selectedExcerpt = rawText.slice(0, 1500);
+          const container = anchorEl.closest(".detail-content") || anchorEl;
+          for (const unitEl of $$("[data-legal-unit-citation]", container)) {
+            if (unitEl.closest(".inserted-reference-card")) continue;
+            try {
+              if (range.intersectsNode(unitEl)) {
+                const cite = String(unitEl.dataset.legalUnitCitation || "").trim();
+                if (cite && !selectedCitations.includes(cite)) selectedCitations.push(cite);
+              }
+            } catch {}
+            if (selectedCitations.length >= 12) break;
+          }
+        }
+      }
+
+      return {
+        variant: String(build.variant || "standard"),
+        corpusVersion: String(corpus?.corpusVersion || ""),
+        view: String(state.view || "search"),
+        query: String(els.search?.value || "").trim().slice(0, 300),
+        hash: String(window.location?.hash || "").slice(0, 300),
+        highlightedCitation: String(target?.query || "").slice(0, 160),
+        viewedSections,
+        selectedCitations,
+        selectedExcerpt
+      };
+    }
+
+    function positionContactDevelopersPopover(triggerEl) {
+      const popover = $("#contactDevelopersPopover");
+      if (!popover || popover.hidden || !triggerEl?.getBoundingClientRect) return;
+      const rect = triggerEl.getBoundingClientRect();
+      const popRect = popover.getBoundingClientRect();
+      const margin = 10;
+      let left = rect.right + 8;
+      if (left + popRect.width > window.innerWidth - margin) {
+        left = Math.max(margin, window.innerWidth - popRect.width - margin);
+      }
+      let top = rect.top - 6;
+      if (top + popRect.height > window.innerHeight - margin) {
+        top = Math.max(margin, window.innerHeight - popRect.height - margin);
+      }
+      popover.style.left = `${Math.round(Math.max(margin, left))}px`;
+      popover.style.top = `${Math.round(Math.max(margin, top))}px`;
+    }
+
+    function openContactDevelopersPopover(triggerEl, capturedContext = null) {
+      const popover = $("#contactDevelopersPopover");
+      if (!popover) return;
+      state.contactDevelopersTrigger = triggerEl || null;
+      state.contactDevelopersContext = capturedContext || captureContactDevelopersContext(triggerEl);
+
+      // Reset checkboxes (neither checked by default), prefill persisted contact, clear message
+      const bugBox = $("#contactBugCheckbox");
+      const featBox = $("#contactFeatureCheckbox");
+      const contactInput = $("#contactDevelopersContactInput");
+      const msgInput = $("#contactDevelopersMessageInput");
+      const hpInput = $("#contactDevelopersWebsiteInput");
+      const feedback = $("#contactDevelopersFeedback");
+      if (bugBox) bugBox.checked = false;
+      if (featBox) featBox.checked = false;
+      if (contactInput) contactInput.value = String(profile.preferences.reportContact || "");
+      if (msgInput) msgInput.value = "";
+      if (hpInput) hpInput.value = "";
+      if (feedback) {
+        feedback.hidden = true;
+        feedback.textContent = "";
+        feedback.className = "contact-developers-feedback";
+      }
+
+      popover.hidden = false;
+      positionContactDevelopersPopover(triggerEl);
+      requestAnimationFrame(() => {
+        positionContactDevelopersPopover(triggerEl);
+        msgInput?.focus();
+      });
+    }
+
+    function closeContactDevelopersPopover(restoreFocus = true) {
+      const popover = $("#contactDevelopersPopover");
+      if (!popover || popover.hidden) return;
+      popover.hidden = true;
+      const trigger = state.contactDevelopersTrigger;
+      state.contactDevelopersTrigger = null;
+      if (restoreFocus && trigger?.isConnected) trigger.focus();
+    }
+
+    async function postDeveloperReportPayload(payload) {
+      const endpoint = String(build.reportEndpoint || "https://inasearch.pages.dev/api/report");
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        credentials: "omit"
+      });
+      if (!response.ok) {
+        let message = `Report server returned HTTP ${response.status}.`;
+        try {
+          const data = await response.json();
+          if (data?.error) message = data.error;
+        } catch {}
+        const err = new Error(message);
+        err.status = response.status;
+        throw err;
+      }
+      return response.json().catch(() => ({ ok: true }));
+    }
+
+    async function flushPendingDeveloperReports() {
+      if (state.flushingPendingReports || typeof navigator !== "undefined" && navigator.onLine === false) return;
+      const storage = globalThis.INASearchStorage;
+      if (!storage?.listPendingReports) return;
+      state.flushingPendingReports = true;
+      try {
+        const pending = await storage.listPendingReports();
+        for (const item of pending) {
+          try {
+            await postDeveloperReportPayload(item.payload);
+            await storage.removePendingReport(item.id);
+          } catch (err) {
+            if (err?.status && err.status >= 400 && err.status < 500 && err.status !== 429) {
+              await storage.removePendingReport(item.id);
+            } else {
+              break;
+            }
+          }
+        }
+      } finally {
+        state.flushingPendingReports = false;
+      }
+    }
+
+    async function submitContactDevelopersForm(event) {
+      event.preventDefault();
+      if (state.contactReportSubmitting) return;
+      const bugBox = $("#contactBugCheckbox");
+      const featBox = $("#contactFeatureCheckbox");
+      const contactInput = $("#contactDevelopersContactInput");
+      const msgInput = $("#contactDevelopersMessageInput");
+      const hpInput = $("#contactDevelopersWebsiteInput");
+      const sendBtn = $("#sendContactDevelopersButton");
+      const feedback = $("#contactDevelopersFeedback");
+
+      const showFeedback = (text, kind = "") => {
+        if (!feedback) return;
+        feedback.hidden = false;
+        feedback.className = `contact-developers-feedback${kind ? ` ${kind}` : ""}`;
+        feedback.textContent = text;
+      };
+
+      const message = String(msgInput?.value || "").trim();
+      if (!message) {
+        showFeedback("Enter a message before sending.", "error");
+        msgInput?.focus();
+        return;
+      }
+
+      const contactValue = String(contactInput?.value || "").trim().slice(0, 200);
+      // Persist whatever contact string was submitted (including clearing to empty string).
+      if (profile.preferences.reportContact !== contactValue) {
+        profile.preferences.reportContact = contactValue;
+        markProfileChanged();
+      }
+
+      const payload = {
+        bugReport: Boolean(bugBox?.checked),
+        featureRequest: Boolean(featBox?.checked),
+        contact: contactValue,
+        message: message.slice(0, 4000),
+        website: String(hpInput?.value || ""),
+        context: state.contactDevelopersContext || captureContactDevelopersContext(state.contactDevelopersTrigger)
+      };
+
+      state.contactReportSubmitting = true;
+      if (sendBtn) {
+        sendBtn.disabled = true;
+        sendBtn.textContent = "Sending...";
+      }
+      try {
+        await postDeveloperReportPayload(payload);
+        closeContactDevelopersPopover(true);
+        toast("Message sent. Thank you.");
+      } catch (err) {
+        const permanentClientError = err?.status && err.status >= 400 && err.status < 500 && err.status !== 429;
+        if (!permanentClientError && globalThis.INASearchStorage?.enqueuePendingReport) {
+          await globalThis.INASearchStorage.enqueuePendingReport({ payload });
+          closeContactDevelopersPopover(true);
+          toast("Saved offline. Your message will be sent automatically when online.");
+        } else {
+          showFeedback(err?.message || "Could not send message.", "error");
+        }
+      } finally {
+        state.contactReportSubmitting = false;
+        if (sendBtn) {
+          sendBtn.disabled = false;
+          sendBtn.textContent = "Send";
+        }
+      }
+    }
+
     function openSavingMenu(focusArea = "citation", returnFocus = null) {
+      state.corpusDraftRules = [...(profile?.preferences?.corpusRules || globalThis.INASearchCorpusCatalog?.DEFAULT_CORPUS_RULES || ["8usc", "8cfr", "refs:ina", "ptar:8usc"])];
       renderSavingMenu();
+      if (typeof renderCorpusSettingsTable === "function") renderCorpusSettingsTable();
       state.settingsMenuReturnFocus = returnFocus || document.activeElement || els.settingsMenuButton;
       els.savingMenuModal.hidden = false;
       setTimeout(() => (focusArea === "saving"
         ? (els.savingMenuEnableButton.hidden ? els.savingMenuImportButton : els.savingMenuEnableButton)
-        : focusArea === "updates" ? els.automaticCfrUpdatesToggle : els.inaCitationLinksToggle).focus(), 0);
+        : focusArea === "corpus" ? ($("#syncCorpusButton") || els.inaCitationLinksToggle) : els.inaCitationLinksToggle).focus(), 0);
     }
 
     function closeSavingMenu() {
@@ -17377,29 +18660,19 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
         <h3>CFR</h3>
         <p><strong>All of 8 CFR, Aliens and Nationality,</strong> plus the parts listed below from other CFR titles. Those additional parts are selected because the <a href="https://www.govinfo.gov/content/pkg/GPO-CFR-INDEX-2025/html/GPO-CFR-INDEX-2025-4.htm" target="_blank" rel="noopener noreferrer">PTAR (Parallel Table of Authorities and Rules)</a> links them to Title 8 statutes, including the INA. The PTAR identifies the statutes agencies cite as authority for their regulations.</p>
         <div class="about-table-wrap"><table class="about-table" aria-label="Included CFR parts outside Title 8"><thead><tr><th scope="col">Title</th><th scope="col">Parts included</th></tr></thead><tbody>${cfrRows}</tbody></table></div>
-        <p>${sourceDate ? `U.S. Code source date: ${escapeHtml(sourceDate)}. ` : ""}CFR dates appear in the reader for each part. Turn on <strong>Automatic CFR updates</strong> in Settings to check the included regulations against eCFR.</p>`;
+        <p>${sourceDate ? `U.S. Code source date: ${escapeHtml(sourceDate)}. ` : ""}CFR dates appear in the reader for each part. Customize cached statutes and regulations under <strong>Cached corpus</strong> in Settings.</p>`;
     }
 
     function renderSources() {
       renderCorpusAudit();
       renderAboutCoverage();
       const cfr = corpus?.cfr;
-      const updateStatus = window.INA_SEARCH_UPDATE_STATUS;
-      const updateNotice = !cfr || updateStatus?.state === "updated" ? "" : updateStatus?.state === "disabled"
-          ? `<div class="notice"><strong>Automatic CFR updates are off:</strong> INASearch is using local data only and will make no network requests. You can turn updates back on in Settings.</div>`
-        : updateStatus?.state === "checking"
-          ? `<div class="notice"><strong>Checking eCFR:</strong> This fixed-coverage background request is independent of which laws you view or search.</div>`
-          : updateStatus?.state === "error"
-            ? `<div class="notice warning"><strong>The last eCFR update check failed:</strong> ${escapeHtml(updateStatus.message || "The dated local copy remains available.")}</div>`
-            : updateStatus?.checkedAt
-              ? `<div class="notice success"><strong>CFR currency checked directly with eCFR:</strong> ${escapeHtml(new Date(updateStatus.checkedAt).toLocaleString())}. The check used the complete fixed corpus coverage, not browsing activity.</div>`
-              : `<div class="notice"><strong>CFR maintenance:</strong> When automatic updates are enabled, INASearch checks all fixed CFR coverage directly with eCFR after startup and every 12 hours while it remains open.</div>`;
       const profileWarning = state.browserSaveConflict || state.browserSaveError
         ? `<div class="notice warning"><strong>Profile saving needs attention:</strong> ${escapeHtml(state.browserSaveError || "Another window changed the saved browser profile.")} Open Settings before closing this tab.</div>`
         : state.fileSyncPending
           ? `<div class="notice warning">This profile is saved in the browser, but the connected data file needs reconciliation.</div>`
           : "";
-      els.sourceWarnings.innerHTML = `${!corpus ? `<div class="notice danger"><strong>The embedded corpus could not be opened.</strong><br>${escapeHtml(loadErrors.corpusMessage || "The embedded data is missing, incompatible, or malformed.")} Local statute, regulation, and reference catalogs are unavailable. The help below remains available.</div>` : ""}${profileWarning}${updateNotice}${cfr?.coverage?.unavailableGraphics?.length ? `<div class="notice warning">${cfr.coverage.unavailableGraphics.length} referenced official graphic could not be embedded or retained from the release snapshot. Its official location is preserved and the local reader labels the omission.</div>` : ""}`;
+      els.sourceWarnings.innerHTML = `${!corpus ? `<div class="notice danger"><strong>The embedded corpus could not be opened.</strong><br>${escapeHtml(loadErrors.corpusMessage || "The embedded data is missing, incompatible, or malformed.")} Local statute, regulation, and reference catalogs are unavailable. The help below remains available.</div>` : ""}${profileWarning}${cfr?.coverage?.unavailableGraphics?.length ? `<div class="notice warning">${cfr.coverage.unavailableGraphics.length} referenced official graphic could not be embedded or retained from the release snapshot. Its official location is preserved and the local reader labels the omission.</div>` : ""}`;
       els.sourcesGrid.innerHTML = `<article class="source-card source-card-full" id="aboutTipsCard"><div class="tips-card-head"><div><h3>Tips</h3><p>Go further with scoped searches, matching units, reference excerpts, and saved research. Expand a category for intermediate and advanced techniques.</p></div></div>${todayTipMarkup()}<div class="tip-category-list">${tipCatalogMarkup()}</div></article>`;
     }
 
@@ -17819,10 +19092,8 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       on(els.highlightInaCitationLinksToggle, "change", () => setInaCitationLinkHighlighting(els.highlightInaCitationLinksToggle.checked));
       on(els.definedTermHighlightingToggle, "change", () => setDefinedTermHighlighting(els.definedTermHighlightingToggle.checked));
       on(els.notesUseHandwrittenFontToggle, "change", () => setNotesUseHandwrittenFont(els.notesUseHandwrittenFontToggle.checked));
-      on(els.automaticCfrUpdatesToggle, "change", () => setAutomaticCfrUpdates(els.automaticCfrUpdatesToggle.checked));
-      on(els.checkCfrUpdatesButton, "click", () => startCorpusMaintenance({ force: true }));
-      on(els.reloadCfrUpdatesButton, "click", reloadUpdatedCorpus);
       on(els.automaticStatutoryNavigationSystemToggle, "change", () => setAutomaticStatutoryNavigationSystem(els.automaticStatutoryNavigationSystemToggle.checked));
+      on(els.prioritizeInaAnd8CfrToggle, "change", () => setPrioritizeInaAnd8Cfr(els.prioritizeInaAnd8CfrToggle.checked));
       on(els.splitAuthoritySearchPanesToggle, "change", () => setSplitAuthoritySearchPanes(els.splitAuthoritySearchPanesToggle.checked));
       on(els.legalNavigatorVisibilitySelect, "change", () => setLegalNavigatorVisibility(els.legalNavigatorVisibilitySelect.value));
       on(els.scrollUpdatesSearchToggle, "change", () => setScrollUpdatesSearch(els.scrollUpdatesSearchToggle.checked));
@@ -17835,6 +19106,7 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       on(els.pageViewOffsetInput, "change", () => setReadingOffsetPreference("pageViewOffsetPercent", els.pageViewOffsetInput.value));
       on(els.syncCfrCommonDepthFromStatuteToggle, "change", () => setSyncCfrCommonDepthFromStatute(els.syncCfrCommonDepthFromStatuteToggle.checked));
       on(els.expandSearchResultsByDefaultToggle, "change", () => setExpandSearchResultsByDefault(els.expandSearchResultsByDefaultToggle.checked));
+      on(els.suppressContainedMatchesToggle, "change", () => setSuppressContainedMatches(els.suppressContainedMatchesToggle.checked));
       on(els.showCfrChapterSubchapterInSearchHierarchyToggle, "change", () => setShowCfrChapterSubchapterInSearchHierarchy(els.showCfrChapterSubchapterInSearchHierarchyToggle.checked));
       on(els.persistInlineReferenceInsertionsToggle, "change", () => setPersistInlineReferenceInsertions(els.persistInlineReferenceInsertionsToggle.checked));
       on(els.animatedCitationJumpsToggle, "change", () => setAnimatedCitationJumps(els.animatedCitationJumpsToggle.checked));
@@ -18400,9 +19672,9 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
           return;
         }
         const focusedReference = event.target.closest?.("[data-legal-reference]");
-        if (focusedReference && (event.key === "ArrowDown" || event.key === " ")) {
+        if (focusedReference && (event.key === "ArrowDown" || event.key === " " || (event.key === "Enter" && focusedReference.dataset.referenceResolution === "unresolved"))) {
           event.preventDefault();
-          if (openLegalReferencePopover(focusedReference, true)) requestAnimationFrame(() => $(`[data-legal-reference-tool]:not([disabled])`, els.legalReferencePopover)?.focus());
+          if (openLegalReferencePopover(focusedReference, true)) requestAnimationFrame(() => ($(`[data-legal-reference-tool]:not([disabled])`, els.legalReferencePopover) || els.legalReferencePopoverClose)?.focus());
           return;
         }
         if (event.key === "/" && !/input|textarea|select/i.test(document.activeElement?.tagName || "")) { event.preventDefault(); els.search.focus(); }
@@ -18687,6 +19959,127 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       els.reloadBrowserProfileButton.addEventListener("click", reloadBrowserProfile);
       els.mergeBrowserProfileButton.addEventListener("click", mergeBrowserProfile);
       els.removeUnavailableReferenceInsertionsButton.addEventListener("click", removeUnavailableReferenceInsertions);
+      $("#addCorpusRuleRowButton")?.addEventListener("click", () => {
+        const rules = currentCorpusDraftRules();
+        rules.push("");
+        renderCorpusSettingsTable();
+        const inputs = $$("[data-corpus-rule-input]", $("#cachedCorpusTableBody"));
+        inputs.at(-1)?.focus();
+      });
+      $("#restoreDefaultCorpusRulesButton")?.addEventListener("click", () => {
+        state.corpusDraftRules = [...(globalThis.INASearchCorpusCatalog?.DEFAULT_CORPUS_RULES || ["8usc", "8cfr", "refs:ina", "ptar:8usc"])];
+        state.corpusExpandedRows?.clear();
+        renderCorpusSettingsTable();
+      });
+      $("#syncCorpusButton")?.addEventListener("click", () => { void syncModularCorpus(); });
+      document.addEventListener("pointerdown", event => {
+        const trigger = event.target.closest?.("[data-contact-developers-trigger]");
+        if (trigger) {
+          state.pendingContactContext = captureContactDevelopersContext(trigger);
+          return;
+        }
+        const popover = $("#contactDevelopersPopover");
+        if (popover && !popover.hidden && !popover.contains(event.target)) {
+          closeContactDevelopersPopover(false);
+        }
+      });
+      document.addEventListener("click", event => {
+        const trigger = event.target.closest?.("[data-contact-developers-trigger]");
+        if (!trigger) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const popover = $("#contactDevelopersPopover");
+        if (popover && !popover.hidden && state.contactDevelopersTrigger === trigger) {
+          closeContactDevelopersPopover(true);
+          return;
+        }
+        const ctx = state.pendingContactContext || captureContactDevelopersContext(trigger);
+        state.pendingContactContext = null;
+        openContactDevelopersPopover(trigger, ctx);
+      });
+      document.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+          const popover = $("#contactDevelopersPopover");
+          if (popover && !popover.hidden) {
+            event.preventDefault();
+            closeContactDevelopersPopover(true);
+          }
+        }
+      });
+      window.addEventListener("resize", () => {
+        if (state.contactDevelopersTrigger) positionContactDevelopersPopover(state.contactDevelopersTrigger);
+      });
+      window.addEventListener("online", () => {
+        void flushPendingDeveloperReports();
+        void checkForCorpusPayloadUpdates();
+      });
+      $("#closeContactDevelopersButton")?.addEventListener("click", () => closeContactDevelopersPopover(true));
+      $("#cancelContactDevelopersButton")?.addEventListener("click", () => closeContactDevelopersPopover(true));
+      $("#contactDevelopersForm")?.addEventListener("submit", event => { void submitContactDevelopersForm(event); });
+      setTimeout(() => { void flushPendingDeveloperReports(); }, 2500);
+      $("#cachedCorpusTableBody")?.addEventListener("input", event => {
+        const input = event.target.closest("[data-corpus-rule-input]");
+        if (!input) return;
+        const idx = Number(input.dataset.corpusRuleInput);
+        const rules = currentCorpusDraftRules();
+        if (idx >= 0 && idx < rules.length) {
+          rules[idx] = input.value;
+          updateCorpusSettingsTableLivePreview(idx);
+        }
+      });
+      $("#cachedCorpusTableBody")?.addEventListener("change", event => {
+        const input = event.target.closest("[data-corpus-rule-input]");
+        if (!input) return;
+        const idx = Number(input.dataset.corpusRuleInput);
+        const rules = currentCorpusDraftRules();
+        if (idx >= 0 && idx < rules.length) {
+          rules[idx] = input.value;
+          renderCorpusSettingsTable();
+        }
+      });
+      $("#cachedCorpusTableBody")?.addEventListener("keydown", event => {
+        const input = event.target.closest("[data-corpus-rule-input]");
+        if (!input || event.key !== "Enter") return;
+        event.preventDefault();
+        const idx = Number(input.dataset.corpusRuleInput);
+        const rules = currentCorpusDraftRules();
+        if (idx >= 0 && idx < rules.length) {
+          rules[idx] = input.value;
+          renderCorpusSettingsTable();
+          $$("[data-corpus-rule-input]", $("#cachedCorpusTableBody"))[idx]?.focus();
+        }
+      });
+      $("#cachedCorpusTableBody")?.addEventListener("click", event => {
+        const removeBtn = event.target.closest("[data-corpus-remove-row]");
+        if (removeBtn) {
+          const idx = Number(removeBtn.dataset.corpusRemoveRow);
+          const rules = currentCorpusDraftRules();
+          rules.splice(idx, 1);
+          if (!rules.length) rules.push("");
+          state.corpusExpandedRows?.delete(idx);
+          renderCorpusSettingsTable();
+          return;
+        }
+        const expandBtn = event.target.closest("[data-corpus-expand-row]");
+        if (expandBtn) {
+          const idx = Number(expandBtn.dataset.corpusExpandRow);
+          state.corpusExpandedRows ||= new Set();
+          if (state.corpusExpandedRows.has(idx)) state.corpusExpandedRows.delete(idx);
+          else state.corpusExpandedRows.add(idx);
+          renderCorpusSettingsTable();
+          return;
+        }
+        const excludeBtn = event.target.closest("[data-corpus-exclude-rule]");
+        if (excludeBtn) {
+          const rule = excludeBtn.dataset.corpusExcludeRule;
+          const afterIdx = Number(excludeBtn.dataset.corpusAfterRow);
+          const rules = currentCorpusDraftRules();
+          if (rule && !rules.includes(rule)) {
+            rules.splice(Math.min(rules.length, afterIdx + 1), 0, rule);
+            renderCorpusSettingsTable();
+          }
+        }
+      });
       els.savingMenuModal.addEventListener("keydown", event => {
         if (event.key !== "Tab") return;
         const focusable = $$("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])", els.savingMenuModal).filter(item => !item.hidden);
@@ -18699,74 +20092,35 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
 
     function reloadUpdatedCorpus() {
       if (window.INA_SEARCH_UPDATE_STATUS?.state !== "updated") return false;
-      if (state.profileChanged && !confirm("Reloading will use the updated CFR material, but the latest profile changes are still being saved. Reload now and risk losing those pending changes?")) return false;
+      if (state.profileChanged && !confirm("Reloading will apply the updated corpus payloads, but your latest profile changes are still saving. Reload now and risk losing those pending changes?")) return false;
       location.reload();
       return true;
     }
 
     function handleCorpusStatusClick() {
       if (window.INA_SEARCH_UPDATE_STATUS?.state === "updated") return reloadUpdatedCorpus();
-      openSavingMenu("updates", els.corpusStatus);
+      openSavingMenu("corpus", els.corpusStatus);
       return true;
     }
 
-    function renderCorpusUpdateDetails(status = window.INA_SEARCH_UPDATE_STATUS) {
-      const failed = !corpus || ["error", "unsupported"].includes(status?.state);
-      const checking = status?.state === "checking" || status?.state === "already-running";
-      const enabled = automaticCfrUpdatesEnabled();
-      const labels = { error: "CFR update failed", unsupported: "CFR updates unavailable", checking: "Checking eCFR", "already-running": "An update check is running", updated: "CFR update ready", current: "Included CFR material is current", deferred: "eCFR check deferred", disabled: "Automatic CFR updates are off" };
-      const label = !corpus ? "Corpus unavailable" : labels[status?.state] || "CFR updates";
-      const message = !corpus ? loadErrors.corpusMessage || "The embedded corpus could not be loaded."
-        : status?.message || (enabled ? "Checks run after startup and every 12 hours. You can check again now." : "The dated local copy remains available. Turn on automatic updates to check eCFR.");
-      const checkedAt = Date.parse(status?.checkedAt || "");
-      const timing = Number.isFinite(checkedAt) ? `<p>Last check: ${escapeHtml(new Date(checkedAt).toLocaleString())}</p>` : "";
-      const request = status?.requestUrl ? `<p>Source request: <code style="overflow-wrap:anywhere">${escapeHtml(status.requestUrl)}</code></p>` : "";
-      els.corpusUpdateDetails.className = `notice${failed ? " danger" : status?.state === "updated" || status?.state === "current" ? " success" : ""}`;
-      els.corpusUpdateDetails.innerHTML = `<strong>${escapeHtml(label)}</strong><p>${escapeHtml(message)}</p>${timing}${request}${failed && corpus ? "<p>The last verified local text remains available. Retry the check after resolving the error.</p>" : ""}`;
-      els.checkCfrUpdatesButton.disabled = !corpus || !enabled || checking || !window.INA_SEARCH_CORPUS_FULLY_LOADED;
-      els.checkCfrUpdatesButton.textContent = failed ? "Retry update check" : "Check now";
-      els.reloadCfrUpdatesButton.hidden = status?.state !== "updated";
-    }
-
     function updateCorpusStatus(status = window.INA_SEARCH_UPDATE_STATUS) {
-      renderCorpusUpdateDetails(status);
-      if (corpus && (!status || status.state === "current")) {
+      if (corpus && status?.state === "updated") {
+        const count = Number(status.updatedShardCount) || 0;
+        const actionLabel = count > 0 ? `Reload updated corpus (${count} bundle${count === 1 ? "" : "s"})` : "Reload updated corpus";
+        els.corpusStatus.hidden = false;
+        els.corpusStatus.disabled = false;
+        els.corpusStatus.classList.add("update-ready");
+        els.corpusStatus.innerHTML = `<span class="status-refresh-icon" aria-hidden="true">↻</span><span>${escapeHtml(actionLabel)}</span>`;
+        els.corpusStatus.title = `${status.message || "Updated corpus payloads are cached locally."} Click to reload now.`;
+        els.corpusStatus.setAttribute("aria-label", `Update ready. ${status.message || "Updated corpus payloads are cached locally."} Activate to reload now.`);
+        return;
+      }
+      if (corpus) {
         els.corpusStatus.hidden = true;
         els.corpusStatus.disabled = true;
         els.corpusStatus.classList.remove("update-ready");
         els.corpusStatus.removeAttribute("title");
         els.corpusStatus.removeAttribute("aria-label");
-        return;
-      }
-      if (corpus && status) {
-        const views = {
-          checking: ["warn", "Checking eCFR…"],
-          updated: ["warn", "Update ready"],
-          disabled: ["warn", "Updates off"],
-          deferred: ["warn", "eCFR check deferred"],
-          error: ["bad", "Update check failed"],
-          unsupported: ["bad", "Updates unavailable"],
-          "already-running": ["warn", "eCFR check running"]
-        };
-        const [kind, label] = views[status.state] || ["warn", "Corpus status"];
-        const timing = Number.isFinite(status.metrics?.elapsedMs)
-          ? ` Background work took ${(status.metrics.elapsedMs / 1000).toFixed(1)} seconds and did not block local search.`
-          : "";
-        const updateReady = status.state === "updated" && status.reloadRequired !== false;
-        els.corpusStatus.hidden = profile.preferences.showDetailedStatus !== true && kind !== "bad";
-        els.corpusStatus.disabled = false;
-        els.corpusStatus.classList.toggle("update-ready", updateReady);
-        if (updateReady) {
-          const changedCount = Array.isArray(status.changedParts) ? status.changedParts.length : 0;
-          const actionLabel = changedCount ? `Reload ${changedCount} CFR part${changedCount === 1 ? "" : "s"}` : "Reload CFR update";
-          els.corpusStatus.innerHTML = `<span class="status-refresh-icon" aria-hidden="true">↻</span><span>${escapeHtml(actionLabel)}</span>`;
-          els.corpusStatus.title = `${status.message || "Updated CFR material is ready."} Click to reload now.${timing}`;
-          els.corpusStatus.setAttribute("aria-label", `Update ready. ${status.message || "Updated CFR material is ready."} Activate to reload now.${timing}`);
-        } else {
-          els.corpusStatus.innerHTML = `<span class="status-dot ${kind}"></span>${escapeHtml(label)}`;
-          els.corpusStatus.title = `${status.message || "INASearch corpus maintenance status"} Select to view update details.${timing}`;
-          els.corpusStatus.setAttribute("aria-label", `${label}. ${status.message || ""} Open update details.${timing}`.trim());
-        }
         return;
       }
       const failure = loadErrors.corpusMessage || "The embedded corpus could not be loaded.";
@@ -18778,52 +20132,91 @@ for ($i = 0; $i -lt $manifest.shards.Count; $i++) {
       els.corpusStatus.setAttribute("aria-label", `Corpus unavailable. ${failure}`);
     }
 
-    function disabledCorpusMaintenanceStatus() {
-      return Object.freeze({
-        schemaVersion: 1,
-        authority: "local-only",
-        state: "disabled",
-        networkActivity: false,
-        message: "Automatic CFR updates are off. INASearch is using local data only and making no network requests."
-      });
+    const PAYLOAD_UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+    async function checkForCorpusPayloadUpdates() {
+      if (state.resetInProgress || state.corpusSyncInProgress || state.payloadUpdateCheckInProgress) return false;
+      const modularActive = window.INA_SEARCH_CORPUS_LOAD_SOURCE === "modular-shards" || build.deliveryMode === "modular-brotli";
+      if (!modularActive) return false;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+      if (typeof location !== "undefined" && location.protocol === "file:" && !build.corpusBaseUrl) return false;
+
+      state.payloadUpdateCheckInProgress = true;
+      try {
+        const remoteCatalog = await ensureCorpusCatalogLoaded({ forceRefresh: true });
+        if (!remoteCatalog || remoteCatalog._offlineFallback) return false;
+        const activeRules = (profile?.preferences?.corpusRules || globalThis.INASearchCorpusCatalog?.DEFAULT_CORPUS_RULES || ["8usc", "8cfr", "refs:ina", "ptar:8usc"])
+          .map(r => String(r || "").trim())
+          .filter(Boolean);
+        if (!activeRules.length) return false;
+
+        const storage = globalThis.INASearchStorage;
+        const summaries = typeof storage?.listCachedShardSummaries === "function"
+          ? await storage.listCachedShardSummaries()
+          : null;
+        if (!summaries) return false;
+
+        const evaluation = globalThis.INASearchCorpusCatalog.evaluateCorpusTable(remoteCatalog, activeRules);
+        if (!evaluation.ok || evaluation.totalSections === 0) return false;
+
+        const expectedMetaSha = String(remoteCatalog.coreMeta?.sha || "");
+        const coreMetaNeedsUpdate = !summaries["core-meta"] || (expectedMetaSha && summaries["core-meta"].sha256 && summaries["core-meta"].sha256 !== expectedMetaSha);
+        const staleShards = evaluation.requiredShards.filter(s => {
+          const cached = summaries[s.id];
+          return !cached || (s.uncompressedSha256 && cached.sha256 && cached.sha256 !== s.uncompressedSha256);
+        });
+        const prevSelection = window.INA_SEARCH_MODULAR_SELECTION;
+        const versionChanged = prevSelection?.corpusVersion && prevSelection.corpusVersion !== remoteCatalog.corpusVersion;
+
+        if (!coreMetaNeedsUpdate && !staleShards.length && !versionChanged) return false;
+
+        const result = await downloadAndPersistModularCorpusSelection(remoteCatalog, activeRules);
+        if (state.resetInProgress || !result.changed) return false;
+
+        const status = Object.freeze({
+          state: "updated",
+          reloadRequired: true,
+          corpusVersion: remoteCatalog.corpusVersion,
+          updatedShardCount: result.updatedShardCount,
+          message: `Updated corpus payloads (${remoteCatalog.corpusVersion}) are downloaded and ready.`
+        });
+        window.INA_SEARCH_UPDATE_STATUS = status;
+        updateCorpusStatus(status);
+        toast("Updated corpus payloads downloaded. Click Reload updated corpus to apply.");
+        return true;
+      } catch {
+        return false;
+      } finally {
+        state.payloadUpdateCheckInProgress = false;
+      }
     }
 
-    function handleCorpusMaintenanceStatus(status) {
-      if (!automaticCfrUpdatesEnabled() && status?.state !== "disabled") return;
-      updateCorpusStatus(status);
-      if (state.view === "sources") renderSources();
-      if (status?.state === "updated") toast(status.message);
-    }
-
-    function stopCorpusMaintenance(reportDisabled = false) {
+    function stopCorpusMaintenance() {
+      if (state.payloadUpdateStartTimer) {
+        clearTimeout(state.payloadUpdateStartTimer);
+        state.payloadUpdateStartTimer = null;
+      }
+      if (state.payloadUpdateInterval) {
+        clearInterval(state.payloadUpdateInterval);
+        state.payloadUpdateInterval = null;
+      }
       const pending = state.stopCorpusMaintenance?.();
       state.stopCorpusMaintenance = null;
-      if (reportDisabled) {
-        const status = disabledCorpusMaintenanceStatus();
-        window.INA_SEARCH_UPDATE_STATUS = status;
-        handleCorpusMaintenanceStatus(status);
-      }
       return pending;
     }
 
-    function startCorpusMaintenance(options = {}) {
+    function startCorpusMaintenance() {
       if (state.resetInProgress) return;
-      state.stopCorpusMaintenance?.();
-      state.stopCorpusMaintenance = null;
-      if (!automaticCfrUpdatesEnabled()) {
-        stopCorpusMaintenance(true);
-        return;
-      }
-      if (!window.INA_SEARCH_CORPUS_FULLY_LOADED) return;
-      window.INA_SEARCH_UPDATE_STATUS = undefined;
-      updateCorpusStatus();
-      if (state.view === "sources") renderSources();
-      state.stopCorpusMaintenance = globalThis.INASearchUpdater?.start(corpus, {
-        force: options.force === true,
-        ...(options.force ? { startDelayMs: 0 } : {}),
-        enabled: automaticCfrUpdatesEnabled,
-        onStatus: handleCorpusMaintenanceStatus
-      }) || null;
+      stopCorpusMaintenance();
+      const modularActive = window.INA_SEARCH_CORPUS_LOAD_SOURCE === "modular-shards" || build.deliveryMode === "modular-brotli";
+      if (!modularActive || !window.INA_SEARCH_CORPUS_FULLY_LOADED) return;
+      state.payloadUpdateStartTimer = setTimeout(() => {
+        state.payloadUpdateStartTimer = null;
+        void checkForCorpusPayloadUpdates();
+      }, 3000);
+      state.payloadUpdateInterval = setInterval(() => {
+        void checkForCorpusPayloadUpdates();
+      }, PAYLOAD_UPDATE_CHECK_INTERVAL_MS);
     }
 
     function enableOpeningNavigation() {

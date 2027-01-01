@@ -10,6 +10,25 @@ function runtime(extra = {}) {
   for (const name of ["resolveStructuredQuery", "structuredSearchGroups"]) vm.runInContext(functionSource(template, name), context);
   return context;
 }
+test("saved containment preference reaches worker and fallback searches", async () => {
+  const query = require('../src/INASearch-Query');
+  const occurrence = require('../src/INASearch-Occurrence');
+  const ast = require('../src/INASearch-Command').parseCommand('("may reject or deny" OR "may reject")');
+  const projection = occurrence.buildProjection({title8:{sections:[]},cfr:{parts:[],appendices:[],sections:[{id:'8:103.2',title:8,section:'103.2',blocks:[{t:'p',a:'(a)',x:'An agency may reject or deny a request. It may reject another.'}]}]}});
+  for (const worker of [false,true]) {
+    const remote = { search:(queryAst,options)=>query.searchAsync(projection,queryAst,options), cancel(){} };
+    const app = vm.createContext({ profile:{preferences:{}}, state:{},
+      ensureSearchWorker:()=>worker?{createSession:()=>remote}:null,
+      ensureOccurrenceProjection:async()=>projection, INA_SEARCH_QUERY:query, markFirstSearchCompleted(){} });
+    vm.runInContext(functionSource(template,'createLegalOccurrenceSession'),app);
+    const session = await app.createLegalOccurrenceSession();
+    for (const [enabled,total] of [[undefined,2],[false,3],[true,2]]) {
+      app.profile.preferences.suppressContainedMatches=enabled;
+      const result=await session.search(ast,{plan:{expression:ast.expression}});
+      assert.equal(result.totalOccurrences,total,`${worker?'Worker':'Fallback'} preference ${enabled}`);
+    }
+  }
+});
 test("resolves nested source and citation leaves without flattening branch domains", () => {
   const scopes = [];
   const app = runtime({ parseSearchScope(value) { scopes.push(value); return { valid: value !== '237(bad)', family: 'usc', sectionIds: new Set(['8-1227']), pathsBySection: new Map() }; } });

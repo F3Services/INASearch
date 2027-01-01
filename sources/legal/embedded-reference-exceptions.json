@@ -2520,19 +2520,22 @@
       "start": 32,
       "end": 57,
       "text": "section 242(c) of the Act",
-      "reason": "This source refers to a former statutory provision or classification. The printed identity is retained; a matching historical edition has not been verified.",
-      "officialUrl": "https://uscode.house.gov/view.xhtml?req=granuleid%3AUSC-prelim-title8-section1252&num=0&edition=prelim",
-      "reviewedAt": "2026-10-21",
+      "reason": "8 CFR part 1241, subpart C governs deportation orders from hearings commenced prior to April 1, 1997. Section 242(c) is former INA 242(c) (former 8 U.S.C. 1252(c)), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "reviewedAt": "2026-12-31",
       "target": {
         "family": "usc",
         "title": "8",
         "section": "1252",
         "path": [
           "c"
-        ]
+        ],
+        "edition": "1995",
+        "inaSection": "242"
       },
-      "citationNote": "This source refers to a former statutory provision or classification. The printed identity is retained; a matching historical edition has not been verified.",
-      "resolution": "unresolved"
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only"
     },
     {
       "id": "cfr-8:1241.32-0-reviewed-219",
@@ -6684,28 +6687,6 @@
         ]
       },
       "citationNote": "The source prints “section 213A(a)(f)(1)(E) of the Act”. Its full context identifies 8 U.S.C. § 1183a(f)(1)(E). The printed wording is preserved."
-    },
-    {
-      "id": "cfr-8:214.1-63-reviewed-85",
-      "sourceId": "cfr-8:214.1-63",
-      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-214/subpart-A/section-214.1",
-      "sourceField": "x",
-      "sourceTextSha256": "cfc1e7fa54b2b43b35cac32b4e0ce6791379021feb99b7177a59e60e6735ffb4",
-      "sourceText": "(D) The applicant or beneficiary is not the subject of deportation proceedings under section 242 of the Act (prior to April 1, 1997) or removal proceedings under section 240 of the Act.",
-      "start": 85,
-      "end": 107,
-      "text": "section 242 of the Act",
-      "reason": "The source refers to 8 U.S.C. § 1252 in a historical or otherwise qualified version. A matching destination has not been verified, so this citation remains unlinked. The printed wording is preserved.",
-      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=prelim&num=0&req=granuleid%3AUSC-prelim-title8-section1252",
-      "reviewedAt": "2026-10-21",
-      "target": {
-        "family": "usc",
-        "title": "8",
-        "section": "1252",
-        "path": []
-      },
-      "citationNote": "The source refers to 8 U.S.C. § 1252 in a historical or otherwise qualified version. A matching destination has not been verified, so this citation remains unlinked. The printed wording is preserved.",
-      "resolution": "unresolved"
     },
     {
       "id": "cfr-8:214.1-75-reviewed-228",
@@ -11346,6 +11327,360 @@
         "path": [
           "s726"
         ]
+      }
+    },
+    {
+      "id": "cfr-8:212.2-15-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-212/section-212.2",
+      "sourceId": "cfr-8:212.2-15",
+      "sourceField": "x",
+      "sourceText": "(h) Decision. An applicant who has submitted a request for consent to reapply for admission after deportation or removal must be notified of the decision. If the application is denied, the applicant must be notified of the reasons for the denial and of his or her right to appeal as provided in part 103 of this chapter. Except in the case of an applicant seeking to be granted advance permission to reapply for admission prior to his or her departure from the United States, the denial of the application shall be without prejudice to the renewal of the application in the course of proceedings before an immigration judge under section 242 of the Act and this chapter.",
+      "sourceTextSha256": "429f0145d097f3a75d646802b8bee47eecc1fef7d3e994c21db24fb2885f6767",
+      "start": 630,
+      "end": 652,
+      "text": "section 242 of the Act",
+      "reason": "Renewal in proceedings before an immigration judge under section 242 refers to pre-IIRIRA deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-8:212.3-0-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-212/section-212.3",
+      "sourceId": "cfr-8:212.3-0",
+      "sourceField": "x",
+      "sourceText": "(a) Jurisdiction. An application for the exercise of discretion under section 212(c) of the Act must be submitted on the form designated by USCIS with the fee prescribed in 8 CFR 106.2 and in accordance with the form instructions. If the application is made in the course of proceedings under sections 235, 236, or 242 of the Act, the application shall be made to the Immigration Court.",
+      "sourceTextSha256": "a92eac5a17762725afe1378965d3fd5f074f982ce9435ddd4d618aa0cc1a41f6",
+      "start": 315,
+      "end": 329,
+      "text": "242 of the Act",
+      "reason": "Immigration Court proceedings under sections 235, 236, or 242 refer to pre-IIRIRA exclusion and deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-8:212.3-5-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-212/section-212.3",
+      "sourceId": "cfr-8:212.3-5",
+      "sourceField": "x",
+      "sourceText": "(1) An application for the exercise of discretion under section 212(c) of the Act may be renewed or submitted in proceedings before an Immigration Judge under sections 235, 236, or 242 of the Act, and under this chapter. Such application shall be adjudicated by the Immigration Judge, without regard to whether the applicant previously has made application to the district director.",
+      "sourceTextSha256": "4907e4cb39120cacb76e6d377d3314d093b01a9e27e69ebde6655abd25897383",
+      "start": 181,
+      "end": 195,
+      "text": "242 of the Act",
+      "reason": "Proceedings before an Immigration Judge under sections 235, 236, or 242 refer to pre-IIRIRA exclusion and deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-8:1212.2-18-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-V/part-1212/section-1212.2",
+      "sourceId": "cfr-8:1212.2-18",
+      "sourceField": "x",
+      "sourceText": "(h) Decision. An applicant who has submitted a request for consent to reapply for admission after deportation or removal must be notified of the decision. If the application is denied, the applicant must be notified of the reasons for the denial and of his or her right to appeal as provided in part 103 of this chapter. Except in the case of an applicant seeking to be granted advance permission to reapply for admission prior to his or her departure from the United States, the denial of the application shall be without prejudice to the renewal of the application in the course of proceedings before an immigration judge under section 242 of the Act and this chapter.",
+      "sourceTextSha256": "429f0145d097f3a75d646802b8bee47eecc1fef7d3e994c21db24fb2885f6767",
+      "start": 630,
+      "end": 652,
+      "text": "section 242 of the Act",
+      "reason": "Renewal in proceedings before an immigration judge under section 242 refers to pre-IIRIRA deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-20:416.1618-11-former-ina-242b",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-20/part-416/subpart-P/section-416.1618",
+      "sourceId": "cfr-20:416.1618-11",
+      "sourceField": "x",
+      "sourceText": "(10) Aliens granted voluntary departure pursuant to section 242(b) of the Immigration and Nationality Act (8 U.S.C. 1252(b)) or 8 CFR 242.5 whose departure the Immigration and Naturalization Service does not contemplate enforcing. We ask for INS Form I-94 or I-210 bearing a departure date;",
+      "sourceTextSha256": "c4d0a00b0c22b2e4bece8baadb3557f69d87eee76c364d0ade2f7f8af9bfcf59",
+      "start": 60,
+      "end": 66,
+      "text": "242(b)",
+      "reason": "Voluntary departure under section 242(b) of the INA (and 8 CFR 242.5) refers to former INA 242(b) (former 8 U.S.C. 1252(b)), not current judicial-review section 1252(b).",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [
+          "b"
+        ],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-20:416.1618-11-former-usc-1252b",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-20/part-416/subpart-P/section-416.1618",
+      "sourceId": "cfr-20:416.1618-11",
+      "sourceField": "x",
+      "sourceText": "(10) Aliens granted voluntary departure pursuant to section 242(b) of the Immigration and Nationality Act (8 U.S.C. 1252(b)) or 8 CFR 242.5 whose departure the Immigration and Naturalization Service does not contemplate enforcing. We ask for INS Form I-94 or I-210 bearing a departure date;",
+      "sourceTextSha256": "c4d0a00b0c22b2e4bece8baadb3557f69d87eee76c364d0ade2f7f8af9bfcf59",
+      "start": 107,
+      "end": 123,
+      "text": "8 U.S.C. 1252(b)",
+      "reason": "Voluntary departure under 8 U.S.C. 1252(b) (and 8 CFR 242.5) refers to former 8 U.S.C. 1252(b) (former INA 242(b)), not current judicial-review section 1252(b).",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [
+          "b"
+        ],
+        "edition": "1995"
+      }
+    },
+    {
+      "id": "cfr-20:416.1618-13-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-20/part-416/subpart-P/section-416.1618",
+      "sourceId": "cfr-20:416.1618-13",
+      "sourceField": "x",
+      "sourceText": "(12) Aliens residing in the United States under orders of supervision pursuant to section 242 of the Immigration and Nationality Act (8 U.S.C. 1252(d)). We ask for INS Form I-220B;",
+      "sourceTextSha256": "b9631f1b2dcd6df4815fba333f35da7364c8a189134b4b2c2dbf2458283204a8",
+      "start": 90,
+      "end": 93,
+      "text": "242",
+      "reason": "Orders of supervision under section 242 of the INA (8 U.S.C. 1252(d)) refer to pre-IIRIRA supervision under former INA 242(d) (former 8 U.S.C. 1252(d)), not current judicial-review section 1252(d).",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-20:416.1618-13-former-usc-1252d",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-20/part-416/subpart-P/section-416.1618",
+      "sourceId": "cfr-20:416.1618-13",
+      "sourceField": "x",
+      "sourceText": "(12) Aliens residing in the United States under orders of supervision pursuant to section 242 of the Immigration and Nationality Act (8 U.S.C. 1252(d)). We ask for INS Form I-220B;",
+      "sourceTextSha256": "b9631f1b2dcd6df4815fba333f35da7364c8a189134b4b2c2dbf2458283204a8",
+      "start": 134,
+      "end": 150,
+      "text": "8 U.S.C. 1252(d)",
+      "reason": "Orders of supervision under 8 U.S.C. 1252(d) refer to pre-IIRIRA supervision under former 8 U.S.C. 1252(d) (former INA 242(d)), not current judicial-review section 1252(d).",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [
+          "d"
+        ],
+        "edition": "1995"
+      }
+    },
+    {
+      "id": "cfr-8:245a.2-4-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-245a/subpart-A/section-245a.2",
+      "sourceId": "cfr-8:245a.2-4",
+      "sourceField": "x",
+      "sourceText": "(ii) An alien who is the subject of an Order to Show Cause issued under section 242 of the Act during the period beginning on May 5, 1987 and ending on April 4, 1988 must file an application for adjustment of status to that of a temporary resident prior to the thirty-first day after the issuance of the Order to Show Cause.",
+      "sourceTextSha256": "01d08e04cd9783ccb54b3696acc99cf939392e553ade674eafab4fa3b27275bd",
+      "start": 72,
+      "end": 94,
+      "text": "section 242 of the Act",
+      "reason": "An Order to Show Cause issued under section 242 of the Act in 1987–1988 refers to pre-IIRIRA deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-8:245a.2-5-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-245a/subpart-A/section-245a.2",
+      "sourceId": "cfr-8:245a.2-5",
+      "sourceField": "x",
+      "sourceText": "(iii) An alien who is the subject of an Order to Show Cause issued under section 242 of the Act during the period beginning on April 5, 1988 and ending on May 4, 1988 must file an application for adjustment of status to that of a temporary resident not later than May 4, 1988.",
+      "sourceTextSha256": "0c5c876ec78558a39ebecfac66102145d1fc0228b76e38ab40641689a0905769",
+      "start": 73,
+      "end": 95,
+      "text": "section 242 of the Act",
+      "reason": "An Order to Show Cause issued under section 242 of the Act in 1988 refers to pre-IIRIRA deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-8:245a.2-29-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-245a/subpart-A/section-245a.2",
+      "sourceId": "cfr-8:245a.2-29",
+      "sourceField": "x",
+      "sourceText": "(6) An alien who is the subject of an Order to Show Cause issued under section 242 of the Act during the period beginning on May 5, 1987 and ending on April 4, 1988 who does not file an application for adjustment of status to that of temporary resident under section 245A(a) of the Act prior to the thirty-first day after issuance of the order.",
+      "sourceTextSha256": "84b5ddf8553a8588dbbffc6f60ed256ad2a667ae457611527253862b3178ade7",
+      "start": 71,
+      "end": 93,
+      "text": "section 242 of the Act",
+      "reason": "An Order to Show Cause issued under section 242 of the Act in 1987–1988 refers to pre-IIRIRA deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-8:245a.2-30-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-245a/subpart-A/section-245a.2",
+      "sourceId": "cfr-8:245a.2-30",
+      "sourceField": "x",
+      "sourceText": "(7) An alien who is the subject of an Order to Show Cause issued under section 242 of the Act during the period beginning on April 5, 1988 and ending on May 4, 1988 who does not file an application for adjustment of status to that of a temporary resident under section 245A(a) of the Act prior to May 5, 1988.",
+      "sourceTextSha256": "07d08fb06b40075a976dcf8bcf2954211a3dafee294b0df5608980c20282d6aa",
+      "start": 71,
+      "end": 93,
+      "text": "section 242 of the Act",
+      "reason": "An Order to Show Cause issued under section 242 of the Act in 1988 refers to pre-IIRIRA deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-8:245a.2-158-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-245a/subpart-A/section-245a.2",
+      "sourceId": "cfr-8:245a.2-158",
+      "sourceField": "x",
+      "sourceText": "(4) Return to unlawful status after termination. Termination of the status of any alien previously adjusted to lawful temporary residence under section 245A(a) of the Act shall act to return such alien to the unlawful status held prior to the adjustment, and render him or her amenable to exclusion or deportation proceedings under section 236 or 242 of the Act, as appropriate.",
+      "sourceTextSha256": "ff07ae74f633c4c6803958af23da46b4c88c78e14d83af536c1eafaf86c2399d",
+      "start": 347,
+      "end": 361,
+      "text": "242 of the Act",
+      "reason": "Exclusion or deportation proceedings under section 236 or 242 of the Act refer to pre-IIRIRA deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
+      }
+    },
+    {
+      "id": "cfr-8:245a.4-156-former-ina-242",
+      "sourceArtifact": "https://www.ecfr.gov/current/title-8/chapter-I/part-245a/subpart-A/section-245a.4",
+      "sourceId": "cfr-8:245a.4-156",
+      "sourceField": "x",
+      "sourceText": "(iv) Return to unlawful status after termination. Termination of the status of any alien previously adjusted to lawful temporary residence shall act to return such alien to the status held prior to the adjustment, and render him or her amenable to exclusion or deportation proceedings under sections 236 or 242 of the Act, as appropriate.",
+      "sourceTextSha256": "aab389e7268b85cdbd68d0e0fce0dceb96895c23ac425ab1c3f6bc187af95555",
+      "start": 307,
+      "end": 321,
+      "text": "242 of the Act",
+      "reason": "Exclusion or deportation proceedings under sections 236 or 242 of the Act refer to pre-IIRIRA deportation proceedings under former INA 242 (former 8 U.S.C. 1252), not current judicial-review section 1252.",
+      "officialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "historicalOfficialUrl": "https://uscode.house.gov/view.xhtml?edition=1995&num=0&req=granuleid%3AUSC-1995-title8-section1252",
+      "citationNote": "Former INA 242 (former 8 U.S.C. 1252) governed apprehension and deportation proceedings prior to April 1, 1997 (now removal proceedings under INA 240); current INA 242 (8 U.S.C. 1252) governs judicial review. The official link opens the 1995 U.S. Code edition; consult subsequent 1996 amendments for any later effective date.",
+      "resolution": "official-source-only",
+      "reviewedAt": "2026-12-31",
+      "target": {
+        "family": "usc",
+        "title": "8",
+        "section": "1252",
+        "path": [],
+        "edition": "1995",
+        "inaSection": "242"
       }
     }
   ]

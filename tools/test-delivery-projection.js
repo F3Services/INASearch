@@ -21,14 +21,23 @@ const metadataFixture = {
     { id: "future", sourceId: "future-1" }
   ] },
   legalReferencePacking: { schemaVersion: 3, sources: 1, references: 2, hydratedAtRuntime: true, houseHrefs: [], legalTargets: [] },
-  legalReferenceMetadata: { schemaVersion: 3, cfrHierarchyVersion: 20, uscHierarchyVersion: 2, generatedReferences: 2, historicalReviewedReferences: 1, rules: ["build audit"], futureMode: "keep" }
+  legalReferenceMetadata: { schemaVersion: 3, cfrHierarchyVersion: 20, uscHierarchyVersion: 2, generatedReferences: 2, historicalReviewedReferences: 1, rules: ["build audit"], futureMode: "keep" },
+  timeMentionResolutions: { schemaVersion: 1, detectorVersion: "time-v1", resolutions: [
+    { id: "usc-time", sourceId: "usc-1427-a", text: "half of that time" },
+    { id: "cfr-time", sourceId: "cfr-8:214.2-258", text: "an academic year" }
+  ] },
+  timeMentionPacking: { schemaVersion: 1, sources: 10, mentions: 25, targets: ["d|1|yr"] },
+  timeMentionMetadata: { schemaVersion: 1, detectorVersion: "time-v1", fields: 10, mentions: 25, manualResolutions: 2 }
 };
 const metadataBefore = clone(metadataFixture);
 const metadataAfter = prepareDeliveryCorpus(metadataFixture);
 assert.deepEqual(metadataAfter.legalReferenceExceptions.exceptions.map(item => item.id), ["cfr", "future"], "Delivery must omit only build-resolved USC-source exceptions, preserving CFR and future source kinds");
+assert.deepEqual(metadataAfter.timeMentionResolutions.resolutions.map(item => item.id), ["cfr-time"], "Delivery must omit build-resolved USC time resolutions while preserving CFR time resolutions");
 assert.deepEqual(metadataFixture, metadataBefore, "Projection must not mutate canonical inputs");
 assert.deepEqual(metadataAfter.legalReferenceMetadata, { schemaVersion: 3, cfrHierarchyVersion: 20, uscHierarchyVersion: 2, futureMode: "keep" });
 assert.deepEqual(metadataAfter.legalReferencePacking, { schemaVersion: 3, houseHrefs: [], legalTargets: [] });
+assert.deepEqual(metadataAfter.timeMentionMetadata, { schemaVersion: 1, detectorVersion: "time-v1" });
+assert.deepEqual(metadataAfter.timeMentionPacking, { schemaVersion: 1, targets: ["d|1|yr"] });
 
 // Independent allowlist: normalize only the audited delivery-only paths.
 function normalizeReaderMetadata(corpus) {
@@ -71,7 +80,7 @@ const browserDecode = input => {
 };
 const nodeDecode = input => unpackLegalReferences(clone(input));
 const omitDeliveryMetadata = corpus => {
-  for (const key of ["legalReferenceExceptions", "legalReferencePacking", "legalReferenceMetadata", "legalReferenceEvidence", "legalReferenceAudit"]) delete corpus[key];
+  for (const key of ["legalReferenceExceptions", "legalReferencePacking", "legalReferenceMetadata", "legalReferenceEvidence", "legalReferenceAudit", "timeMentionResolutions", "timeMentionPacking", "timeMentionMetadata"]) delete corpus[key];
   return normalizeReaderMetadata(corpus);
 };
 function assertDecodedEqual(before, after, decode, label) {

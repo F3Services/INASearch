@@ -3,7 +3,7 @@
   "use strict";
 
   const DB_NAME = "INASearchStandalone";
-  const DB_VERSION = 5;
+  const DB_VERSION = 6;
   const PRIMARY_VAULT_HANDLE_KEY = "primary-vault";
   const ACTIVE_CORPUS_KEY = "active";
   const PREVIOUS_CORPUS_KEY = "previous";
@@ -12,9 +12,13 @@
   const PREVIOUS_PROFILE_KEY = "previous";
   const STAGING_PROFILE_KEY = "staging";
   const SEARCH_INDEX_STORE = "search-indexes";
+  const CORPUS_CATALOG_STORE = "corpus-catalog";
+  const CORPUS_SHARDS_STORE = "corpus-shards";
+  const SHARD_PROJECTIONS_STORE = "shard-projections";
+  const PENDING_REPORTS_STORE = "pending-reports";
   const STARTUP_METADATA_KEYS = ["last-backup-reminder-at", "last-filesystem-protection-at", "storage-persistence"];
   let resetCachesCleared = false;
-  const resetCacheWrite = store => ["corpus", "sources", SEARCH_INDEX_STORE, "metadata", "profiles"].includes(store);
+  const resetCacheWrite = store => ["corpus", "sources", SEARCH_INDEX_STORE, CORPUS_CATALOG_STORE, CORPUS_SHARDS_STORE, SHARD_PROJECTIONS_STORE, PENDING_REPORTS_STORE, "metadata", "profiles"].includes(store);
 
   function requestResult(request) {
     return new Promise((resolve, reject) => {
@@ -29,7 +33,7 @@
       const request = indexedDB.open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = () => {
         const database = request.result;
-        for (const storeName of ["handles", "corpus", "metadata", "sources", "profiles", SEARCH_INDEX_STORE]) {
+        for (const storeName of ["handles", "corpus", "metadata", "sources", "profiles", SEARCH_INDEX_STORE, CORPUS_CATALOG_STORE, CORPUS_SHARDS_STORE, SHARD_PROJECTIONS_STORE, PENDING_REPORTS_STORE]) {
           if (!database.objectStoreNames.contains(storeName)) database.createObjectStore(storeName);
         }
       };
@@ -309,18 +313,26 @@
       return { available: false, corpus: null, profile: null, metadata: {}, errors: {} };
     }
     let values;
+    let modularSelectionValue = null;
     try {
-      const transaction = database.transaction(["corpus", "profiles", "metadata"], "readonly");
+      const storeList = ["corpus", "profiles", "metadata"];
+      const hasCatalogStore = Boolean(database.objectStoreNames?.contains?.(CORPUS_CATALOG_STORE));
+      if (hasCatalogStore) storeList.push(CORPUS_CATALOG_STORE);
+      const transaction = database.transaction(storeList, "readonly");
       const corpusStore = transaction.objectStore("corpus");
       const profileStore = transaction.objectStore("profiles");
       const metadataStore = transaction.objectStore("metadata");
-      values = await Promise.all([
+      const reads = [
         requestResult(corpusStore.get(ACTIVE_CORPUS_KEY)),
         requestResult(corpusStore.get(PREVIOUS_CORPUS_KEY)),
         requestResult(profileStore.get(ACTIVE_PROFILE_KEY)),
         requestResult(profileStore.get(PREVIOUS_PROFILE_KEY)),
         ...STARTUP_METADATA_KEYS.map(key => requestResult(metadataStore.get(key)))
-      ]);
+      ];
+      if (hasCatalogStore) reads.push(requestResult(transaction.objectStore(CORPUS_CATALOG_STORE).get("selection")));
+      const all = await Promise.all(reads);
+      values = all.slice(0, 4 + STARTUP_METADATA_KEYS.length);
+      modularSelectionValue = hasCatalogStore ? all[4 + STARTUP_METADATA_KEYS.length] || null : null;
     } finally {
       database.close();
     }
@@ -351,7 +363,7 @@
     };
     const [corpus, profile] = await Promise.all([chooseCorpus(), chooseProfile().then(profile => { options.onProfileReady?.(profile); return profile; })]);
     const metadata = Object.fromEntries(STARTUP_METADATA_KEYS.map((key, index) => [key, values[4 + index]]));
-    return { available: true, corpus, profile, metadata, errors };
+    return { available: true, corpus, profile, metadata, errors, ...(modularSelectionValue ? { modularSelection: modularSelectionValue } : {}) };
   }
 
   async function loadSearchIndex(identity) {
@@ -458,6 +470,246 @@
     return write("sources", key, value);
   }
 
+  async function saveCorpusCatalog(catalog) {
+    if (resetCachesCleared) return false;
+    if (!catalog || typeof catalog !== "object" || catalog.schemaVersion !== 1) {
+      throw new Error("Invalid corpus catalog payload.");
+    }
+    const text = JSON.stringify(catalog);
+    const bytes = new TextEncoder().encode(text);
+    const sha256 = await sha256Bytes(bytes);
+    return write(CORPUS_CATALOG_STORE, "active", {
+      recordSchemaVersion: 1,
+      corpusVersion: String(catalog.corpusVersion || ""),
+      bytes: bytes.byteLength,
+      sha256,
+      storedAt: new Date().toISOString(),
+      payload: new Blob([bytes], { type: "application/json;charset=utf-8" })
+    });
+  }
+
+  async function loadCorpusCatalog() {
+    const record = await read(CORPUS_CATALOG_STORE, "active");
+    if (!record || record.recordSchemaVersion !== 1 || !(record.payload instanceof Blob)) return null;
+    const bytes = new Uint8Array(await record.payload.arrayBuffer());
+    if (bytes.byteLength !== record.bytes || await sha256Bytes(bytes) !== record.sha256) {
+      throw new Error("The cached corpus catalog failed its SHA-256 integrity check.");
+    }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  }
+
+  async function saveModularSelection(selection) {
+    if (resetCachesCleared) return false;
+    if (!selection || !Array.isArray(selection.requiredShardIds)) {
+      throw new Error("Invalid modular corpus selection.");
+    }
+    return write(CORPUS_CATALOG_STORE, "selection", {
+      schemaVersion: 1,
+      corpusVersion: String(selection.corpusVersion || ""),
+      rules: Array.isArray(selection.rules) ? [...selection.rules] : [],
+      requiredShardIds: [...selection.requiredShardIds],
+      requiredShards: Array.isArray(selection.requiredShards) ? selection.requiredShards : [],
+      selectedKeys: Array.isArray(selection.selectedKeys) ? selection.selectedKeys : [...(selection.selectedKeys || [])],
+      referencedKeys: Array.isArray(selection.referencedKeys) ? selection.referencedKeys : [...(selection.referencedKeys || [])],
+      hasExtended: Boolean(selection.hasExtended),
+      totalSections: Number(selection.totalSections) || 0,
+      totalCompressedBytes: Number(selection.totalCompressedBytes) || 0,
+      syncedAt: selection.syncedAt || new Date().toISOString()
+    });
+  }
+
+  async function loadModularSelection() {
+    const record = await read(CORPUS_CATALOG_STORE, "selection");
+    return record && record.schemaVersion === 1 && Array.isArray(record.requiredShardIds) ? record : null;
+  }
+
+  async function clearModularSelection() {
+    return remove(CORPUS_CATALOG_STORE, "selection");
+  }
+
+  async function saveCorpusShard(shardId, shardData, meta = {}) {
+    if (resetCachesCleared) return false;
+    if (!shardId || typeof shardId !== "string") throw new Error("A shardId is required.");
+    let bytes;
+    if (shardData instanceof Uint8Array) bytes = shardData;
+    else if (shardData instanceof ArrayBuffer) bytes = new Uint8Array(shardData);
+    else if (typeof shardData === "string") bytes = new TextEncoder().encode(shardData);
+    else if (shardData && typeof shardData === "object") bytes = new TextEncoder().encode(JSON.stringify(shardData));
+    else throw new Error("Invalid shard payload.");
+    if (Number.isSafeInteger(meta.expectedUncompressedBytes) && meta.expectedUncompressedBytes > 0 && bytes.byteLength !== meta.expectedUncompressedBytes) {
+      throw new Error(`Shard ${shardId} byte length (${bytes.byteLength}) did not match catalog (${meta.expectedUncompressedBytes}).`);
+    }
+    const sha256 = await sha256Bytes(bytes);
+    if (meta.expectedSha256 && /^[0-9a-f]{64}$/.test(meta.expectedSha256) && sha256 !== meta.expectedSha256) {
+      throw new Error(`Shard ${shardId} failed its SHA-256 verification.`);
+    }
+    const record = {
+      recordSchemaVersion: 1,
+      shardId,
+      tier: meta.tier === "extended" ? "extended" : "core",
+      corpusVersion: String(meta.corpusVersion || ""),
+      bytes: bytes.byteLength,
+      sha256,
+      storedAt: new Date().toISOString(),
+      payload: new Blob([bytes], { type: "application/json;charset=utf-8" })
+    };
+    const database = await openDatabase();
+    if (!database) throw new Error("IndexedDB is unavailable in this browser context.");
+    try {
+      await new Promise((resolve, reject) => {
+        const stores = typeof database.objectStoreNames?.contains === "function" && !database.objectStoreNames.contains(SHARD_PROJECTIONS_STORE)
+          ? [CORPUS_SHARDS_STORE]
+          : [CORPUS_SHARDS_STORE, SHARD_PROJECTIONS_STORE];
+        const tx = database.transaction(stores, "readwrite");
+        tx.objectStore(CORPUS_SHARDS_STORE).put(record, shardId);
+        if (stores.includes(SHARD_PROJECTIONS_STORE)) {
+          const projStore = tx.objectStore(SHARD_PROJECTIONS_STORE);
+          const keysReq = projStore.getAllKeys();
+          keysReq.onsuccess = () => {
+            const prefix = `${shardId}::`;
+            for (const key of keysReq.result || []) {
+              if (String(key).startsWith(prefix)) projStore.delete(key);
+            }
+          };
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error(`Failed to write shard ${shardId}.`));
+        tx.onabort = () => reject(tx.error || new Error(`Aborted writing shard ${shardId}.`));
+      });
+      return true;
+    } finally {
+      database.close();
+    }
+  }
+
+  async function loadCorpusShard(shardId, options = {}) {
+    if (!shardId) return null;
+    const record = await read(CORPUS_SHARDS_STORE, shardId);
+    if (!record || record.recordSchemaVersion !== 1 || !(record.payload instanceof Blob)) return null;
+    const bytes = new Uint8Array(await record.payload.arrayBuffer());
+    if (bytes.byteLength !== record.bytes) throw new Error(`Cached shard ${shardId} byte count mismatch.`);
+    if (options.verifySha256 !== false && await sha256Bytes(bytes) !== record.sha256) {
+      throw new Error(`Cached shard ${shardId} failed its SHA-256 integrity check.`);
+    }
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return options.includeRecord ? { shard: parsed, record } : parsed;
+  }
+
+  async function listCachedShardIds() {
+    const database = await openDatabase();
+    if (!database) return [];
+    try {
+      const keys = await requestResult(database.transaction(CORPUS_SHARDS_STORE, "readonly").objectStore(CORPUS_SHARDS_STORE).getAllKeys());
+      return (keys || []).map(String);
+    } finally {
+      database.close();
+    }
+  }
+
+  async function listCachedShardSummaries() {
+    const database = await openDatabase();
+    if (!database) return {};
+    try {
+      const store = database.transaction(CORPUS_SHARDS_STORE, "readonly").objectStore(CORPUS_SHARDS_STORE);
+      const keys = await requestResult(store.getAllKeys());
+      const out = {};
+      for (const rawKey of keys || []) {
+        const key = String(rawKey);
+        const rec = await requestResult(store.get(rawKey));
+        if (rec && typeof rec === "object") {
+          out[key] = {
+            shardId: key,
+            sha256: String(rec.sha256 || ""),
+            bytes: Number(rec.bytes) || 0,
+            corpusVersion: String(rec.corpusVersion || ""),
+            tier: rec.tier === "extended" ? "extended" : "core"
+          };
+        }
+      }
+      return out;
+    } finally {
+      database.close();
+    }
+  }
+
+  async function pruneCorpusShards(keepShardIds = []) {
+    if (resetCachesCleared) return 0;
+    const keep = new Set(["core-meta", ...keepShardIds.map(String)]);
+    const database = await openDatabase();
+    if (!database) return 0;
+    let removed = 0;
+    try {
+      await new Promise((resolve, reject) => {
+        const transaction = database.transaction([CORPUS_SHARDS_STORE, SHARD_PROJECTIONS_STORE], "readwrite");
+        const shardStore = transaction.objectStore(CORPUS_SHARDS_STORE);
+        const projStore = transaction.objectStore(SHARD_PROJECTIONS_STORE);
+        const shardKeysReq = shardStore.getAllKeys();
+        shardKeysReq.onsuccess = () => {
+          for (const key of shardKeysReq.result || []) {
+            if (!keep.has(String(key))) {
+              shardStore.delete(key);
+              removed += 1;
+            }
+          }
+        };
+        const projKeysReq = projStore.getAllKeys();
+        projKeysReq.onsuccess = () => {
+          for (const key of projKeysReq.result || []) {
+            const shardPrefix = String(key).split("::")[0];
+            if (!keep.has(shardPrefix)) projStore.delete(key);
+          }
+        };
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error || new Error("Shard cleanup failed."));
+        transaction.onabort = () => reject(transaction.error || new Error("Shard cleanup aborted."));
+      });
+      return removed;
+    } finally {
+      database.close();
+    }
+  }
+
+  async function saveShardProjection(shardId, schemaKey, projectionPayload) {
+    if (resetCachesCleared || !shardId || !schemaKey) return false;
+    return write(SHARD_PROJECTIONS_STORE, `${shardId}::${schemaKey}`, {
+      recordSchemaVersion: 1,
+      shardId,
+      schemaKey,
+      storedAt: new Date().toISOString(),
+      payload: projectionPayload
+    });
+  }
+
+  async function loadShardProjection(shardId, schemaKey) {
+    if (!shardId || !schemaKey) return null;
+    const record = await read(SHARD_PROJECTIONS_STORE, `${shardId}::${schemaKey}`);
+    return record?.recordSchemaVersion === 1 ? record.payload : null;
+  }
+
+  async function enqueuePendingReport(report) {
+    if (resetCachesCleared || !report || typeof report !== "object") return null;
+    const id = String(report.id || globalThis.crypto?.randomUUID?.() || `report-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    const entry = { id, createdAt: report.createdAt || new Date().toISOString(), payload: report.payload || report };
+    await write(PENDING_REPORTS_STORE, id, entry);
+    return entry;
+  }
+
+  async function listPendingReports() {
+    const database = await openDatabase();
+    if (!database) return [];
+    try {
+      const all = await requestResult(database.transaction(PENDING_REPORTS_STORE, "readonly").objectStore(PENDING_REPORTS_STORE).getAll());
+      return Array.isArray(all) ? all : [];
+    } finally {
+      database.close();
+    }
+  }
+
+  async function removePendingReport(id) {
+    if (!id) return false;
+    return remove(PENDING_REPORTS_STORE, String(id));
+  }
+
   async function clearResetCaches() {
     // Keep this window's late callbacks from restoring its pre-reset corpus.
     // A fresh page load creates a new storage runtime for the embedded edition.
@@ -467,9 +719,14 @@
       database = await openDatabase();
       if (!database) { resetCachesCleared = false; return false; }
       await new Promise((resolve, reject) => {
-        const stores = ["corpus", "sources", SEARCH_INDEX_STORE, "metadata", "profiles"];
+        const candidateStores = ["corpus", "sources", SEARCH_INDEX_STORE, CORPUS_CATALOG_STORE, CORPUS_SHARDS_STORE, SHARD_PROJECTIONS_STORE, PENDING_REPORTS_STORE, "metadata", "profiles"];
+        const stores = typeof database.objectStoreNames?.contains === "function"
+          ? candidateStores.filter(name => database.objectStoreNames.contains(name))
+          : ["corpus", "sources", SEARCH_INDEX_STORE, "metadata", "profiles"];
         const transaction = database.transaction(stores, "readwrite");
-        for (const name of stores.slice(0, -1)) transaction.objectStore(name).clear();
+        for (const name of stores) {
+          if (name !== "profiles") transaction.objectStore(name).clear();
+        }
         // The newly saved blank profile remains active. Its old recovery copies
         // must not bring deleted personal content back after a reset.
         const profiles = transaction.objectStore("profiles");
@@ -508,6 +765,10 @@
     DB_NAME,
     DB_VERSION,
     SEARCH_INDEX_STORE,
+    CORPUS_CATALOG_STORE,
+    CORPUS_SHARDS_STORE,
+    SHARD_PROJECTIONS_STORE,
+    PENDING_REPORTS_STORE,
     PRIMARY_VAULT_HANDLE_KEY,
     compareVersions,
     sha256Bytes,
@@ -524,6 +785,21 @@
     loadSearchIndex,
     saveSearchIndex,
     removeStaleSearchIndexes,
+    saveCorpusCatalog,
+    loadCorpusCatalog,
+    saveModularSelection,
+    loadModularSelection,
+    clearModularSelection,
+    saveCorpusShard,
+    loadCorpusShard,
+    listCachedShardIds,
+    listCachedShardSummaries,
+    pruneCorpusShards,
+    saveShardProjection,
+    loadShardProjection,
+    enqueuePendingReport,
+    listPendingReports,
+    removePendingReport,
     loadActiveProfile,
     saveProfile,
     profileRecord,

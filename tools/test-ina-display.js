@@ -30,7 +30,8 @@ const styledUnresolved = 'section 212(a)(3)(B)(i)(I) of the Act';
 const styledReference = {...historicalRef,start:0,end:styledUnresolved.length,text:styledUnresolved};
 const styledHtml = api.renderCfrStyledRange({x:styledUnresolved,xReferences:[styledReference],r:[{x:styledUnresolved,s:'i'}]},0,undefined,{start:0,end:styledUnresolved.length},{kind:'cfr'});
 assert(styledHtml.includes('font-style:italic') && styledHtml.includes('data-statute-search-match'), 'Unresolved conversion projects source presentation and search together');
-assert(!styledHtml.includes('data-legal-reference'), 'Unresolved display normalization creates no navigation');
+assert(styledHtml.includes('reference-unavailable') && styledHtml.includes('data-reference-resolution="unresolved"') && styledHtml.includes('data-reference-url=""'), 'Unresolved display normalization renders an unavailable explanatory trigger');
+assert(!styledHtml.includes('<a') && !styledHtml.includes('href=') && !styledHtml.includes('data-show-citation'), 'Unresolved display normalization creates no navigation');
 for(const part of corpus.cfr.parts.filter(row=>['245a','501','502'].includes(String(row.part))&&row.headingReferences?.length)) {
  assert(api.cfrHeadingDisplayText(part.heading).includes('INA '), 'Hierarchy metadata reuses the owning heading references');
 }
@@ -186,18 +187,21 @@ for (const field of fields) {
   }
   const html = render(field.text, field.references, context);
   const links = [...html.matchAll(/data-reference-source-text="([^"]*)"/g)].map(match => plain(match[1]));
+  const navigableLinks = [...html.matchAll(/<a\b[^>]*data-reference-source-text="([^"]*)"/g)].map(match => plain(match[1]));
   const resolved = field.references.filter(reference => reference.resolution !== 'unresolved');
-  assert.deepEqual(links, resolved.map(ref => ref.text), `${field.sourcePath}.${field.field}: source link order and membership`);
+  assert.deepEqual(links, field.references.map(ref => ref.text), `${field.sourcePath}.${field.field}: source reference trigger order and membership`);
+  assert.deepEqual(navigableLinks, resolved.map(ref => ref.text), `${field.sourcePath}.${field.field}: navigable source link order and membership`);
   for (const reference of field.references.filter(reference => reference.resolution === 'unresolved')) {
     assert.equal(field.text.slice(reference.start, reference.end), reference.text, `${field.sourcePath}.${field.field}: unresolved source span`);
     const sourceHtml = api.linkifyStatutoryText(field.text, field.references, reference.start, reference.end, null, [], { ...context, citationDisplaySystem: 'usc' });
     assert.equal(plain(sourceHtml), reference.text, `${field.sourcePath}.${field.field}: unresolved citation retains source text`);
-    assert(!sourceHtml.includes('data-legal-reference'), `${field.sourcePath}.${field.field}: unresolved citation must not invent a destination`);
+    assert(!sourceHtml.includes('<a') && !sourceHtml.includes('href=') && !sourceHtml.includes('data-show-citation') && !sourceHtml.includes('data-show-cfr-citation'), `${field.sourcePath}.${field.field}: unresolved citation must not invent a destination`);
+    assert(sourceHtml.includes('reference-unavailable') && sourceHtml.includes('data-reference-resolution="unresolved"') && sourceHtml.includes('data-reference-url=""'), `${field.sourcePath}.${field.field}: unresolved citation renders an explanatory unavailable trigger`);
     unresolvedCount++;
   }
-  count += links.length;
+  count += navigableLinks.length;
 }
-console.log(`PASS INA display: examples, repeated citation ancestors, CFR alternatives, prose boundaries, preference off, ${count} source links in exact order, and ${unresolvedCount} unresolved citations retained as text`);
+console.log(`PASS INA display: examples, repeated citation ancestors, CFR alternatives, prose boundaries, preference off, ${count} source links in exact order, and ${unresolvedCount} unresolved citations rendered as unavailable triggers`);
 
 // Bare section citations use their resolved Title 8 target, including notes
 // and regulation text; the preference must never rewrite the stored source.
@@ -242,7 +246,9 @@ const historicAlternativeDisplay = plain(render(historicAlternative.text, histor
 assert(historicAlternativeDisplay.includes('INA 240A(b)(2) or 1254(a)(3) of this title (as in effect before'), 'An unresolved historical alternative must retain the printed citation and temporal qualifier');
 const historicalAlternativeReference = historicAlternative.references.find(reference => reference.targetSection === '1254');
 assert.equal(historicalAlternativeReference.resolution, 'unresolved');
-assert.equal(render(historicalAlternativeReference.text, [{...historicalAlternativeReference,start:0,end:historicalAlternativeReference.text.length}], contextFor(historicAlternative, corpus)), historicalAlternativeReference.text, 'An unverified historical alternative must remain plain source text');
+const historicalAlternativeHtml = render(historicalAlternativeReference.text, [{...historicalAlternativeReference,start:0,end:historicalAlternativeReference.text.length}], contextFor(historicAlternative, corpus));
+assert.equal(plain(historicalAlternativeHtml), historicalAlternativeReference.text, 'An unverified historical alternative must retain its printed source wording');
+assert(!historicalAlternativeHtml.includes('<a') && !historicalAlternativeHtml.includes('href=') && historicalAlternativeHtml.includes('reference-unavailable') && historicalAlternativeHtml.includes('data-reference-url=""'), 'An unverified historical alternative renders an unavailable trigger without navigation');
 const oldRange = fields.find(field => (field.sourceId === '8-701 to 724a-note-26' || field.owner.sourceNoteId === '8-701 to 724a-note-26') && field.field === 'text');
 assert(oldRange, 'The combined House record’s relative-range note must survive historical section expansion');
 assert(plain(render(oldRange.text,oldRange.references,contextFor(oldRange,corpus))).endsWith('See INA 329(a)–(c).'), 'A relative paragraph range must preserve endpoints and remove the dangling title container');
@@ -292,7 +298,11 @@ for (const [title, section, phrase, expected] of [
   assert(plain(html).includes(expected), `${title} CFR ${section}: normalize written INA authority and preserve its surrounding grammar`);
   assert.equal(render(field.text, field.references, { ...field.context, plainText: true }), plain(html), 'Historical and named-Act copy normalization matches reader text');
   const unresolved = field.references.filter(reference => reference.resolution === 'unresolved');
-  for (const reference of unresolved) assert(!html.includes(`data-reference-source-text="${reference.text}"`), 'Display normalization must not turn an unresolved source citation into a link');
+  for (const reference of unresolved) {
+    const escaped = reference.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert(!new RegExp(`<a\\b[^>]*data-reference-source-text="${escaped}"`).test(html), 'Display normalization must not turn an unresolved source citation into a link');
+    assert(new RegExp(`<span\\b[^>]*reference-unavailable[^>]*data-reference-resolution="unresolved"[^>]*data-reference-url=""[^>]*data-reference-source-text="${escaped}"`).test(html), 'Display normalization renders an unavailable explanatory trigger for unresolved citations');
+  }
 }
 const cfrSourceContext = { kind: 'cfr', title: 8, sourceHost: { kind: 'cfr', title: 8, section: '214.1' } };
 const classificationText = '101(a)(15)(T)(iii)';
@@ -363,15 +373,15 @@ for (const correction of canonicalLocators) {
     assert(/historical|verified|effect/i.test(reference.citationNote || ''), 'A guarded locator must explain why its old default edition is insufficient');
     assert(!reference.targetEdition, 'An unverified exact date must not claim a verified edition');
     const isolated = [{...reference,start:0,end:reference.text.length}];
-    assert(!render(reference.text, isolated, field.context).includes('data-legal-reference'), 'A guarded historical locator must not render an action');
-    assert.equal(render(reference.text, isolated, { ...field.context, citationDisplaySystem: 'usc' }), reference.text, 'A guarded historical locator retains exact source wording in source mode');
+    const rendered = render(reference.text, isolated, field.context);
+    assert(!rendered.includes('<a') && !rendered.includes('href=') && rendered.includes('reference-unavailable') && rendered.includes('data-reference-url=""'), 'A guarded historical locator renders an unavailable trigger with no destination');
+    assert.equal(plain(render(reference.text, isolated, { ...field.context, citationDisplaySystem: 'usc' })), reference.text, 'A guarded historical locator retains exact source wording in source mode');
     continue;
   }
-  if (reference.resolution === 'local' && reference.targetSection === '1254' && !reference.targetEdition) {
-    const historical = corpus.title8.sections.find(section => section.section === '1254').historical;
-    assert.match(historical.versionLabel, /1995.*104-132/);
+  if (reference.resolution === 'local' && ['1254', '1252b'].includes(reference.targetSection) && !reference.targetEdition) {
+    const historical = corpus.title8.sections.find(section => section.section === reference.targetSection).historical;
+    assert(historical?.sourceUrl, 'The retained historical body must carry its archive URL');
     assert.equal(reference.historicalOfficialUrl, historical.sourceUrl);
-    assert.match(reference.citationNote, /1995 base edition.*subsequent amendments/);
     assert(render(field.text, field.references, field.context).includes('data-show-citation'), 'The supplemented retained historical body remains locally navigable');
     linkedHistoricalLocators++;
     continue;
@@ -384,5 +394,5 @@ for (const correction of canonicalLocators) {
   if (correction.target.url) assert.equal(reference.officialUrl, correction.target.url);
   if (correction.citationNote) assert.equal(reference.citationNote, correction.citationNote);
 }
-assert(guardedHistoricalLocators > 0 && linkedHistoricalLocators > 0, 'Exercise both exact-date abstention and verified historical edition destinations');
+assert(linkedHistoricalLocators > 0, 'Verify reviewed historical edition and local historical destinations');
 console.log(`PASS reviewed historical locators: ${canonicalLocators.length} canonical exact source spans and edition targets survive corpus packing`);

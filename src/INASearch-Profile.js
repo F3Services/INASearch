@@ -26,9 +26,9 @@ window.INA_SEARCH_PROFILE = {
     "highlightInaCitationLinks": false,
     "highlightDefinedTerms": false,
     "notesUseHandwrittenFont": false,
-    "automaticCfrUpdates": false,
     "backupReminder": "weekly",
     "statutoryNavigationSystem": "ina",
+    "prioritizeInaAnd8Cfr": true,
     "automaticStatutoryNavigationSystem": false,
     "splitAuthoritySearchPanes": false,
     "legalNavigatorVisibility": "single",
@@ -45,10 +45,18 @@ window.INA_SEARCH_PROFILE = {
     "citationCopyPreface": "[citation] - [text]",
     "citationCopyPrefaceVersion": 3,
     "expandSearchResultsByDefault": true,
+    "suppressContainedMatches": true,
     "showCfrChapterSubchapterInSearchHierarchy": false,
     "syncCfrCommonDepthFromStatute": true,
     "persistInlineReferenceInsertions": false,
-    "defaultStartupQuery": ""
+    "defaultStartupQuery": "",
+    "corpusRules": [
+      "8usc",
+      "8cfr",
+      "refs:ina",
+      "ptar:8usc"
+    ],
+    "reportContact": ""
   },
   "referenceInsertions": {
     "schemaVersion": 1,
