@@ -10,7 +10,7 @@ const { readArtifact } = require("./audit-inline-references");
 const functionSource = require("./test-function-source");
 const root = path.resolve(__dirname, "..");
 const template = fs.readFileSync(path.join(root, "src/INASearch.template.html"), "utf8");
-const corpus = readArtifact(path.join(root, "INASearch-Uncompressed.html"));
+const corpus = readArtifact(path.join(root, "INASearch-StandaloneUncompressed.html"));
 const api = runtime(template, corpus);
 for (const name of ["statuteNoteBodyStart", "formatStatuteNoteBody", "renderStatuteNoteBody"])
   vm.runInContext(functionSource(template, name), api);

@@ -203,7 +203,7 @@ if (!process.argv.includes("--generated-only")) {
   require("./statute-status").applyStatuteStatusMetadata(canonicalExpanded);
   require("./historical-usc").applyHistoricalUsc(canonicalExpanded);
   assert.equal(canonicalExpanded.historicalUsc.groupSources.length, 44, "All canonical grouped House evidence remains available");
-  for (const file of ["INASearch.html", "INASearch-Uncompressed.html"]) {
+  for (const file of ["INASearch-Standalone.html", "INASearch-StandaloneUncompressed.html"]) {
     const delivered = unpackLegalReferences(readBuildCorpus(file));
     assert.equal(delivered.historicalUsc.groupSources, undefined, "Grouped build evidence is omitted from the reader");
     assert(canonicalExpanded.historicalUsc.groupSources.every(group => !delivered.title8.sections.some(section => section.section === group.section)), "Grouped evidence must not replace individually browsable sections");

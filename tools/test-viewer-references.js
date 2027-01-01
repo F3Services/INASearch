@@ -120,7 +120,7 @@ for (const [family,title,section,edition,label] of [['cfr','20','655.202','2013'
   if(family==='cfr')assert(!archived.historicalTarget.message.includes('U.S. Code'),'Archived CFR preview cannot describe a Code edition');
 }
 
-const packedCorpus = require("./read-build-corpus").readBuildCorpus(require.resolve("../INASearch.html"));
+const packedCorpus = require("./read-build-corpus").readBuildCorpus(require.resolve("../INASearch-Standalone.html"));
 const coldSection = packedCorpus.cfr.sections.find(item => item.id === "8:212.4");
 assert(coldSection && JSON.stringify(coldSection).includes('"_lr"'), "The cold-preview fixture must retain its packed legal references");
 const coldApi = require("./audit-ina-display").runtime(template, packedCorpus);

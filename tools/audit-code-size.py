@@ -59,7 +59,7 @@ def main():
     parser.add_argument("--history", action="store_true")
     parser.add_argument("--compare", type=Path)
     args = parser.parse_args()
-    current = measure((ROOT / "INASearch.html").read_bytes())
+    current = measure((ROOT / "INASearch-Standalone.html").read_bytes())
     result = {"revision": git("rev-parse", "HEAD"), "units": "UTF-8 bytes",
               "gzip": {"level": 9, "zlib_version": zlib.ZLIB_RUNTIME_VERSION}, "current": current}
     if args.compare:

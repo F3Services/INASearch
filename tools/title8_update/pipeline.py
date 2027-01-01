@@ -18,7 +18,7 @@ GENERATED = [
     'src/INASearch-Statute-References.js', 'src/INASearch-INA-Hierarchy.js',
     'sources/legal/source-manifest.json', 'sources/legal/ina-crosswalk-audit.json',
     'sources/legal/referenced-usc/corpus.json', 'sources/legal/referenced-usc/selection.json',
-    'INASearch.html', 'INASearch-Uncompressed.html',
+    'INASearch.html', 'INASearch-Standalone.html', 'INASearch-StandaloneUncompressed.html',
 ]
 REGRESSIONS = [
     'test-usc-source-order.js',

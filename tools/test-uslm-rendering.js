@@ -49,7 +49,7 @@ for (const match of html.matchAll(/<\/?a\b[^>]*>/g)) {
 assert.equal(anchorDepth, 0);
 console.log("PASS USLM rendering: original editorial marker survives citation overlap");
 
-const corpus = unpackLegalReferences(readBuildCorpus("INASearch.html"));
+const corpus = unpackLegalReferences(readBuildCorpus("INASearch-Standalone.html"));
 const previewApi = runtime(template, corpus);
 for (const name of ["superscriptNumber", "textWithHouseFootnoteMarkers", "statuteTextRangeWithHouseFootnotes"])
   vm.runInContext(functionSource(template, name), previewApi);
@@ -79,7 +79,7 @@ console.log("PASS hover citation formatting: reported INA 212 reference and INA 
 
 // Open a complete preview from a cold, packed section, as hovering does before
 // the native reader has ever visited the target.
-const packed = readBuildCorpus("INASearch.html");
+const packed = readBuildCorpus("INASearch-Standalone.html");
 const coldPreview = runtime(template, packed);
 Object.assign(coldPreview, {
   hydratedLegalReferenceRoots: new WeakSet(), statuteReferenceUnitIndexCache: new WeakMap(),

@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), vm = require("node:vm");
 const fn = require("./test-function-source"), { readArtifact } = require("./audit-inline-references");
 const template = fs.readFileSync(require.resolve("../src/INASearch.template.html"), "utf8");
-const corpus = readArtifact("INASearch-Uncompressed.html");
+const corpus = readArtifact("INASearch-StandaloneUncompressed.html");
 require("./pack-legal-references").unpackLegalReferences(corpus);
 const api = require("./audit-ina-display").runtime(template, corpus);
 Object.assign(api, { INASearchCfrHierarchy: require("../src/INASearch-CFR-Hierarchy"),

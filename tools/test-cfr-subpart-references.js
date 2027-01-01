@@ -3,7 +3,7 @@
 const assert=require('assert/strict');
 const {readArtifact}=require('./audit-inline-references');
 const {generatedReferences,legalReferenceContext}=require('./legal-references');
-const corpus=readArtifact('INASearch-Uncompressed.html');
+const corpus=readArtifact('INASearch-StandaloneUncompressed.html');
 const shared=legalReferenceContext(corpus);
 const context={...shared,kind:'cfr',title:'29',part:'501',section:'501.6',path:[],sourceId:'subpart-regression'};
 function targets(text, ctx=context){return generatedReferences(text,ctx).map(r=>[r.text,r.family,String(r.targetTitle),r.targetSection,r.targetPath,r.resolution,r.officialUrl]);}

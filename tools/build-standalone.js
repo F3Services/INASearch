@@ -218,6 +218,7 @@ function makeBuild(template, corpus, profile, options) {
   let corpusPayload;
   let signatureHashInput;
   if (modularHosted) {
+    const baseCorpusUrl = options.remoteCorpus ? "https://inasearch.pages.dev/corpus" : "./corpus";
     signatureHashInput = sha256(Buffer.from(String(corpus.corpusVersion || ""), "utf8"));
     corpusPayload = {
       manifest: {
@@ -230,8 +231,8 @@ function makeBuild(template, corpus, profile, options) {
         mediaType: "application/json",
         contentType: "application/json",
         charset: "utf-8",
-        catalogUrl: "./corpus/catalog.json.br",
-        presetDefaultUrl: "./corpus/preset-default.json.br",
+        catalogUrl: `${baseCorpusUrl}/catalog.json.br`,
+        presetDefaultUrl: `${baseCorpusUrl}/preset-default.json.br`,
         uncompressedBytes: 0,
         uncompressedSha256: signatureHashInput
       },
@@ -263,8 +264,8 @@ function makeBuild(template, corpus, profile, options) {
     hasLocalUscCache: options.hasLocalUscCache,
     ...(modularHosted ? {
       deliveryMode: "modular-brotli",
-      corpusBaseUrl: "./corpus",
-      reportEndpoint: "/api/report"
+      corpusBaseUrl: options.remoteCorpus ? "https://inasearch.pages.dev/corpus" : "./corpus",
+      reportEndpoint: options.remoteCorpus ? "https://inasearch.pages.dev/api/report" : "/api/report"
     } : {
       corpusBaseUrl: "https://inasearch.pages.dev/corpus",
       reportEndpoint: "https://inasearch.pages.dev/api/report"
@@ -382,7 +383,7 @@ const variants = [
   {
     variant: "standard",
     displayName: "INASearch",
-    fileName: "INASearch.html",
+    fileName: "INASearch-Standalone.html",
     hasLocalUscCache: true,
     compactCorpus: true,
     compactShell: true
@@ -390,12 +391,21 @@ const variants = [
   {
     variant: "uncompressed",
     displayName: "INASearch (Uncompressed Corpus)",
-    fileName: "INASearch-Uncompressed.html",
+    fileName: "INASearch-StandaloneUncompressed.html",
     hasLocalUscCache: true,
     uncompressedCorpus: true,
     compactShell: true
   }
 ];
+const coreOptions = {
+  variant: "core",
+  displayName: "INASearch",
+  fileName: "INASearch.html",
+  hasLocalUscCache: true,
+  modularHosted: true,
+  remoteCorpus: true,
+  compactShell: true
+};
 const hostedOptions = {
   variant: "hosted",
   displayName: "INASearch",
@@ -406,6 +416,7 @@ const hostedOptions = {
   compactShell: true
 };
 const results = [
+  makeBuild(template, deliveredCorpus, defaultProfile, { ...coreOptions, openingIndex }),
   ...variants.map(options => makeBuild(template, deliveredCorpus, defaultProfile, { ...options, openingIndex })),
   makeBuild(template, deliveredCorpus, defaultProfile, { ...hostedOptions, openingIndex })
 ];

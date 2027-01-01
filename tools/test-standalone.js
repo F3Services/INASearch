@@ -595,8 +595,8 @@ async function main() {
   repeatedLegalCorpus = null;
   const rawDefinitionSource = sourceDefinitions();
   const blankProfile = sourceProfile();
-  const full = readBuild("INASearch.html");
-  const uncompressed = readBuild("INASearch-Uncompressed.html");
+  const full = readBuild("INASearch-Standalone.html");
+  const uncompressed = readBuild("INASearch-StandaloneUncompressed.html");
 
   const legalSourceManifest = JSON.parse(fs.readFileSync(path.join(root, "sources", "legal", "source-manifest.json"), "utf8"));
   assert.strictEqual(legalSourceManifest.schemaVersion, 1, "Unexpected legal-source manifest schema.");
@@ -685,6 +685,10 @@ async function main() {
   const hostedHtml = fs.readFileSync(path.join(root, "cloudflare-pages", "index.html"), "utf8");
   assert(Buffer.byteLength(hostedHtml) < 2_500_000, "Hosted Cloudflare Pages app shell must remain lean without the embedded Base64 corpus.");
   assert(hostedHtml.includes('"deliveryMode":"modular-brotli"'), "Hosted Cloudflare Pages app shell must advertise modular-brotli delivery.");
+  const coreHtml = fs.readFileSync(path.join(root, "INASearch.html"), "utf8");
+  assert(Buffer.byteLength(coreHtml) < 2_500_000, "INASearch.html must remain lean (~1.6 MB) without the embedded Base64 corpus.");
+  assert(coreHtml.includes('"deliveryMode":"modular-brotli"') && coreHtml.includes('"corpusBaseUrl":"https://inasearch.pages.dev/corpus"'), "INASearch.html must point modular-brotli delivery at https://inasearch.pages.dev/corpus for local file:// downloads.");
+  assert.strictEqual(fs.existsSync(path.join(root, "INASearch-Uncompressed.html")), false, "The old INASearch-Uncompressed.html filename still exists; use INASearch-StandaloneUncompressed.html.");
   assert.strictEqual(fs.existsSync(path.join(root, "INASearch-no-USC.html")), false, "The retired no-USC build still exists.");
   assert.strictEqual(fs.existsSync(path.join(root, "INASearch-AU.html")), false, "The retired all-unlocked build still exists.");
   assert.strictEqual(fs.existsSync(path.join(root, "INASearch-AU-Uncompressed.html")), false, "The retired all-unlocked uncompressed build still exists.");
@@ -693,10 +697,10 @@ async function main() {
 
   // Individual former Title 8 sections now include their sourced text and
   // provenance. Retain a bounded delivery budget for the expanded corpus.
-  assert(full.bytes <= 10_000_000, "INASearch.html exceeds 10 MB acceptance limit.");
+  assert(full.bytes <= 10_000_000, "INASearch-Standalone.html exceeds 10 MB acceptance limit.");
   // Current USLM presentation metadata and the refreshed policy catalog expand
   // the plain-JSON corpus. Keep a bounded budget and the compressed limit above.
-  assert(uncompressed.bytes <= 45_000_000, "INASearch-Uncompressed.html exceeds 45 MB acceptance limit.");
+  assert(uncompressed.bytes <= 45_000_000, "INASearch-StandaloneUncompressed.html exceeds 45 MB acceptance limit.");
   const retiredProfileFields = ["unlocks", "visaSummaryUnlocks", "visaChallengeLockouts", "visaFactUnlocks", "visaFactChallengeLockouts", "resourceUnlocks", "resourceChallengeLockouts"];
   for (const field of retiredProfileFields) assert.strictEqual(Object.hasOwn(blankProfile, field), false, `Blank profile still exports ${field}.`);
   for (const preference of ["quizCursorKey", "quizClassification"]) assert.strictEqual(Object.hasOwn(blankProfile.preferences, preference), false, `Blank profile still exports ${preference}.`);
@@ -5907,8 +5911,9 @@ async function main() {
   assert.throws(() => parseImportedProfile(JSON.stringify({ ...blankProfile, notes: [{ body: "obsolete" }] })), /schema 5/, "Obsolete note fields could be silently discarded.");
   for (const input of ["window.AUTHORITY_SEARCH_PROFILE = {};", "<html></html>"]) assert.throws(() => parseImportedProfile(input), /JSON|Unexpected/, "A retired executable/HTML import was accepted.");
 
-  console.log(`PASS INASearch.html: ${full.bytes} bytes; ${full.manifest.compressedBytes} Brotli bytes`);
-  console.log(`PASS INASearch-Uncompressed.html: ${uncompressed.bytes} bytes; ${uncompressed.manifest.uncompressedBytes} plain JSON corpus bytes`);
+  console.log(`PASS INASearch.html: ${Buffer.byteLength(coreHtml)} bytes; modular-brotli core shell`);
+  console.log(`PASS INASearch-Standalone.html: ${full.bytes} bytes; ${full.manifest.compressedBytes} Brotli bytes`);
+  console.log(`PASS INASearch-StandaloneUncompressed.html: ${uncompressed.bytes} bytes; ${uncompressed.manifest.uncompressedBytes} plain JSON corpus bytes`);
   console.log(`PASS statutory formatting audit: ${statutoryFormattingAudit.nodes} nodes; ${statutoryFormattingAudit.formattedNodes} nodes with ${statutoryFormattingAudit.runInLines} run-in lines; ${generatedRunInPathIdentities.size} generated virtual paths; ${statutoryFormattingAudit.citationLinks} generated citation links`);
   console.log(`PASS inline statutory preview audit: ${auditedLocalStatutePreviewReferences} locally resolved references have exact offline targets`);
   console.log(`PASS definitions audit: ${full.corpus.definitions.entries.length} source records; 267 USCIS Glossary entries; 207 INA term entries from 178 definition statements; 32 exact 8 CFR 1.2 entries`);

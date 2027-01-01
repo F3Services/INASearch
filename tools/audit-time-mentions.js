@@ -257,7 +257,7 @@ function readJsonl(filePath) {
 }
 
 function buildPreparedCorpus() {
-  const corpus = readBuildCorpus(path.join(root, "INASearch.html"));
+  const corpus = readBuildCorpus(path.join(root, "INASearch-Standalone.html"));
   corpus.timeMentionResolutions = JSON.parse(fs.readFileSync(path.join(root, "sources/legal/time-mention-resolutions.json"), "utf8"));
   const stats = timeEngine.applyGeneratedTimeMentions(corpus);
   // Verify full pack -> unpack round-trip parity on a clone while keeping `ruleId` / `resolutionId` on `corpus` for audit diagnostics!

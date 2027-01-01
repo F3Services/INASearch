@@ -149,7 +149,7 @@ async function main() {
   assert(highlightReads>0,'Previews never requested saved highlight decoration.');
   assert.equal(noteReads,0);
 
-  const corpus = readBuildCorpus(path.join(root,'INASearch.html'));
+  const corpus = readBuildCorpus(path.join(root,'INASearch-Standalone.html'));
   const full = occurrence.buildProjection(corpus);
   const law = {...full,fragments:full.fragments.filter(fragment=>(fragment.contentKind||'law')==='law')};
   const inputs = ['president','"good moral character"','alien citizen','common:section alien citizen'];

@@ -225,7 +225,7 @@ function summarize(rows) {
 }
 
 function main() {
-  const artifact = path.resolve(process.argv[2] || path.join(__dirname, "..", "INASearch-Uncompressed.html"));
+  const artifact = path.resolve(process.argv[2] || path.join(__dirname, "..", "INASearch-StandaloneUncompressed.html"));
   const outputDirectory = process.argv[3] ? path.resolve(process.argv[3]) : "";
   const rows = enumerateInlineReferences(readArtifact(artifact));
   const summary = summarize(rows);

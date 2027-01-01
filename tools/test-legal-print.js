@@ -8,7 +8,7 @@ const functionSource = require("./test-function-source");
 const { readArtifact } = require("./audit-inline-references");
 const { runtime } = require("./audit-ina-display");
 const template = fs.readFileSync("src/INASearch.template.html", "utf8");
-const corpus = readArtifact("INASearch-Uncompressed.html");
+const corpus = readArtifact("INASearch-StandaloneUncompressed.html");
 const api = runtime(template, corpus);
 for (const name of ["superscriptNumber", "textWithHouseFootnoteMarkers", "statuteTextRangeWithHouseFootnotes", "statuteNodePlainText", "legalUnitCitationRows", "legalUnitPrintHtml"]) {
   vm.runInContext(functionSource(template, name), api);

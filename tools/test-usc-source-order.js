@@ -105,7 +105,7 @@ assert.equal(squeeze(plain(api.insertedStatuteExcerptHtml({ section: splitSectio
 
 if (!process.argv.includes("--unit-only")) {
   const oracle = JSON.parse(execFileSync("python3", ["-B", "tools/usc-source-order-oracle.py"], { maxBuffer: 20 * 1024 * 1024 }));
-  for (const file of ["INASearch.html", "INASearch-Uncompressed.html"]) {
+  for (const file of ["INASearch-Standalone.html", "INASearch-StandaloneUncompressed.html"]) {
     const built = readBuildCorpus(file);
     let checked = 0;
     for (const expected of oracle.title8) {

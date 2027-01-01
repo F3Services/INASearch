@@ -135,7 +135,7 @@ assert.equal(projected.legalReferencePacking.legalTargets.at(-1), fixture.legalR
 assertDecodedEqual(fixture, projected, nodeDecode, "Node fixture");
 assertDecodedEqual(fixture, projected, browserDecode, "Browser fixture");
 
-const artifact = process.argv[2] || path.join(root, "INASearch-Uncompressed.html");
+const artifact = process.argv[2] || path.join(root, "INASearch-StandaloneUncompressed.html");
 const corpus = readBuildCorpus(artifact);
 // Restore explicit URL storage using the maintained packer so this test still
 // exercises the projection after the distributable itself has been trimmed.

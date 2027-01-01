@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { runtime, plain } = require('./audit-ina-display');
 const { readArtifact } = require('./audit-inline-references');
 const { generatedReferences, legalReferenceContext } = require('./legal-references');
-const corpus = readArtifact('INASearch-Uncompressed.html');
+const corpus = readArtifact('INASearch-StandaloneUncompressed.html');
 const shared = legalReferenceContext(corpus);
 const api = runtime(fs.readFileSync('src/INASearch.template.html', 'utf8'), corpus);
 function render(text, title = '8', section = '1101', options = {}) {

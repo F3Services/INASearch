@@ -97,5 +97,5 @@ function audit(artifact, templateFile, output) {
   fs.writeFileSync(path.join(output, 'display-summary.json'), JSON.stringify(summary, null, 2) + '\n');
   return summary;
 }
-if (require.main === module) console.log(JSON.stringify(audit(process.argv[2] || 'INASearch-Uncompressed.html', process.argv[3] || 'src/INASearch.template.html', process.argv[4] || 'tmp/ina-display-current'), null, 2));
+if (require.main === module) console.log(JSON.stringify(audit(process.argv[2] || 'INASearch-StandaloneUncompressed.html', process.argv[3] || 'src/INASearch.template.html', process.argv[4] || 'tmp/ina-display-current'), null, 2));
 module.exports = { runtime, plain, plainCfr, contextFor, renderField, audit };

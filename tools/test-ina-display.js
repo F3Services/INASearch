@@ -4,7 +4,7 @@ const assert = require('assert/strict');
 const fs = require('fs');
 const { runtime, plain, contextFor } = require('./audit-ina-display');
 const { readArtifact, collectFields } = require('./audit-inline-references');
-const corpus = readArtifact('INASearch-Uncompressed.html');
+const corpus = readArtifact('INASearch-StandaloneUncompressed.html');
 const api = runtime(fs.readFileSync('src/INASearch.template.html', 'utf8'), corpus);
 const fields = collectFields(corpus);
 function render(text, references, context, match = null, footnotes = []) {
@@ -55,7 +55,7 @@ const decimalBlock = corpus.cfr.sections.find(row=>row.id==='8:103.38').blocks.f
 assert(plain(api.linkifyCfrText(decimalBlock.x,decimalBlock.xReferences)).includes('Sections 103.38 through 103.41'), 'A decimal CFR range cannot turn into an INA prefix');
 // Start from the delivered lazy-reference state and the default Follow view
 // preference, rather than the audit's eagerly expanded/forced-INA corpus.
-for (const artifact of ['INASearch.html','INASearch-Uncompressed.html']) {
+for (const artifact of ['INASearch-Standalone.html','INASearch-StandaloneUncompressed.html']) {
  const packed = require('./read-build-corpus').readBuildCorpus(artifact);
  const fresh = runtime(fs.readFileSync('src/INASearch.template.html','utf8'),packed);
  fresh.profile.preferences.statutoryLinkCitationSystem = 'view';

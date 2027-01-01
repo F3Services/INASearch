@@ -25,7 +25,7 @@ function links(html) {
     return { text: plain(match[2]), source: attrs["data-reference-source-text"], family: attrs["data-reference-family"], title: attrs["data-reference-title"], section: attrs["data-reference-section"], path: attrs["data-reference-path"], ina: attrs["data-reference-ina-citation"], citation: attrs["data-reference-citation"], navigation: attrs["data-show-citation"] || attrs["data-show-cfr-citation"], url: attrs["data-reference-url"] };
   });
 }
-function audit(out, beforeTemplate = "audits/explicit-usc-ina/baseline/template.html", beforeArtifact = "audits/explicit-usc-ina/baseline/INASearch-Uncompressed.html", afterTemplate = "src/INASearch.template.html", afterArtifact = "INASearch-Uncompressed.html") {
+function audit(out, beforeTemplate = "audits/explicit-usc-ina/baseline/template.html", beforeArtifact = "audits/explicit-usc-ina/baseline/INASearch-Uncompressed.html", afterTemplate = "src/INASearch.template.html", afterArtifact = "INASearch-StandaloneUncompressed.html") {
   const beforeCorpus = readArtifact(beforeArtifact), afterCorpus = readArtifact(afterArtifact);
   const before = runtime(fs.readFileSync(beforeTemplate, "utf8"), beforeCorpus), after = runtime(fs.readFileSync(afterTemplate, "utf8"), afterCorpus);
   const oldFields = fields(beforeCorpus), newFields = fields(afterCorpus);

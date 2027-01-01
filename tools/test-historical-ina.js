@@ -11,7 +11,7 @@ const occurrence = require("../src/INASearch-Occurrence");
 const annotations = require("../src/INASearch-Annotations");
 const functionSource = require("./test-function-source");
 const data = readHistoricalIna();
-const corpus = unpackLegalReferences(readBuildCorpus(require.resolve("../INASearch.html")));
+const corpus = unpackLegalReferences(readBuildCorpus(require.resolve("../INASearch-Standalone.html")));
 const sandbox = { window: {} };
 vm.runInNewContext(fs.readFileSync(require.resolve("../src/INASearch-Corpus.js"), "utf8"), sandbox);
 const canonical = structuredClone(sandbox.window.INA_SEARCH_CORPUS);

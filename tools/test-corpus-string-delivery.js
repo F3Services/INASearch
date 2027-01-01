@@ -71,7 +71,7 @@ roundTrip({ schemaVersion: 5, absent: null, empty: [], sources: { first: shared,
   metadata: { officialUrl: "", historicalOfficialUrl: "https://www.govinfo.gov/example.pdf#page=2", citationNote: repeated } });
 assert(!browser.INASearchCorpusPacking.packCorpusStringsForDelivery, "The build-only encoder must not ship in the browser API");
 
-const artifact = process.argv[2] || path.join(root, "INASearch-Uncompressed.html");
+const artifact = process.argv[2] || path.join(root, "INASearch-StandaloneUncompressed.html");
 const corpus = readBuildCorpus(artifact);
 const packed = roundTrip(corpus);
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029"));

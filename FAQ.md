@@ -259,9 +259,9 @@ For CFR structure, the capture includes both the eCFR XML text and the same-date
 
 ## Builds and project structure
 
-### What is the difference between the two HTML editions?
+### What is the difference between the HTML editions?
 
-Both contain the same expanded corpus at runtime. `INASearch.html` packs repeated data and compresses the corpus with Brotli. Its decoder is embedded in the file. After first use, subsequent opens use verified uncompressed corpus chunks and the saved search index from browser storage; a missing or obsolete cache is rebuilt. Detailed citation-resolution audit records remain build-time evidence and are omitted from both distributed editions. `INASearch-Uncompressed.html` embeds plain JSON so the complete release corpus is easier to inspect. Neither edition depends on an external script or corpus server.
+`INASearch.html` is the lean modular edition: it downloads and caches Brotli corpus shards on first open, then runs offline from browser storage. `INASearch-Standalone.html` and `INASearch-StandaloneUncompressed.html` pre-embed the default corpus directly inside the HTML file. `INASearch-Standalone.html` packs repeated data and compresses the corpus with Brotli (its decoder is embedded in the file), while `INASearch-StandaloneUncompressed.html` embeds plain JSON so the release corpus is easier to inspect.
 
 ### How do I build and test the project?
 

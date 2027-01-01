@@ -75,10 +75,9 @@ The **About** page shows the capture dates and coverage for the copy you are usi
 
 ## Editions
 
-- `INASearch.html` is the normal, smaller edition.
-- `INASearch-Uncompressed.html` contains the same corpus as readable, uncompressed JSON for inspection.
-
-Both editions are complete standalone files.
+- `INASearch.html` is the lean modular edition (pulls and caches Brotli corpus shards on first open, then works offline).
+- `INASearch-Standalone.html` embeds the default Brotli-compressed corpus inside a single HTML file.
+- `INASearch-StandaloneUncompressed.html` embeds the default corpus as readable, uncompressed JSON for inspection.
 
 ## License
 

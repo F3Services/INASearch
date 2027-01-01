@@ -46,7 +46,7 @@ function correctedSourceProjection(source, sections) {
 }
 function snapshot() {
   const authored = assigned("src/INASearch-Corpus.js");
-  const built = readArtifact("INASearch.html");
+  const built = readArtifact("INASearch-Standalone.html");
   const generated = assigned("src/INASearch-Statute-References.js");
   const sections = built.title8.sections;
   return {
@@ -68,7 +68,7 @@ function verify(before) {
   for (const skipped of after.skippedHouseReferences) {
     assert(allowedSkips.has(JSON.stringify(skipped)), `New unmapped House reference: ${skipped.sourceKey}`);
   }
-  const corpus = readArtifact("INASearch.html");
+  const corpus = readArtifact("INASearch-Standalone.html");
   verifyCorpusIdentity(corpus);
   // Every reviewed exact-span override must remain identifiable. A changed
   // source note needs new review instead of silently losing its correction.

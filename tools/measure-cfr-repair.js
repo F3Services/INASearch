@@ -12,7 +12,7 @@ function sizes(bytes){
  return {artifactBytes:bytes.length,sha256:hash(bytes),runtimeCodeBytes:scripts.reduce((sum,match)=>sum+Buffer.byteLength(match[2]),0),cssBytes:[...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].reduce((sum,match)=>sum+Buffer.byteLength(match[1]),0),corpusBytes:compressed?Buffer.from(data[2].replace(/\s/g,''),'base64').length:Buffer.byteLength(data[2].trim()),corpusEncoding:encoding||'plain JSON'};
 }
 const report={baseCommit:base,artifacts:{}};
-for(const file of ['INASearch.html','INASearch-Uncompressed.html']){
+for(const file of ['INASearch-Standalone.html','INASearch-StandaloneUncompressed.html']){
  const before=sizes(execFileSync('git',['show',`${base}:${file}`],{maxBuffer:50_000_000})),bytes=fs.readFileSync(file),after=sizes(bytes);
  const html=bytes.toString('utf8');
  for(const forbidden of ['cfr-hierarchy/corrections.json','reviewed-expectations.json','download-fixtures.json','"corrections":['])assert(!html.includes(forbidden),`${file} embeds or loads repository audit data: ${forbidden}`);

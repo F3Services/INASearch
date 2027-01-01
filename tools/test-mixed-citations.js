@@ -10,7 +10,7 @@ const { readBuildCorpus } = require("./read-build-corpus");
 
 function createParser(extraCorpus = {}) {
   const source = fs.readFileSync(path.join(__dirname, "../src/INASearch.template.html"), "utf8");
-  const corpus = readBuildCorpus(process.env.INASEARCH_TEST_HTML || path.join(__dirname, "../INASearch.html"));
+  const corpus = readBuildCorpus(process.env.INASEARCH_TEST_HTML || path.join(__dirname, "../INASearch-Standalone.html"));
   Object.assign(corpus, extraCorpus);
   const allUscSections = [...corpus.title8.sections, ...(corpus.referencedUsc?.titles || []).flatMap(title => title.sections || [])];
   const norm = vm.runInNewContext(`(${functionSource(source, "normCitationPart")})`);

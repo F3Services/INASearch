@@ -2318,7 +2318,7 @@
           <li>Read <code>inaSearchCorpusManifest</code>, then extract <code>inaSearchCorpusData</code> and every listed <code>inaSearchCorpusShard</code> block.</li>
           <li>For Brotli or gzip data, Base64-decode and decompress each block. For uncompressed data, retain the UTF-8 JSON directly. Compare the byte counts and SHA-256 hashes with the manifest.</li>
           <li>The example below saves the manifest and verified corpus JSON. If a build lists separate content chunks, it exports those as separate files too.</li>
-          <li>For one complete, readable JSON file, run the example from <code>INASearch-Uncompressed.html</code>.</li>
+          <li>For one complete, readable JSON file, run the example from <code>INASearch-StandaloneUncompressed.html</code>.</li>
         </ol>
         <p><strong>PowerShell extraction example</strong></p>
         <pre id="corpusAuditPowerShell"></pre>
