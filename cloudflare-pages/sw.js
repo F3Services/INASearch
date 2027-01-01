@@ -7,7 +7,7 @@
  */
 "use strict";
 
-const SHELL_CACHE = "inasearch-shell-v4";
+const SHELL_CACHE = "inasearch-shell-v5";
 const SHELL_URLS = ["./", "./index.html"];
 
 self.addEventListener("install", event => {

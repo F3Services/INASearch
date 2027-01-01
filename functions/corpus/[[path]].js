@@ -54,14 +54,15 @@ export async function onRequestGet(context) {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Encoding": "br",
     "Cache-Control": immutableShard
-      ? "public, max-age=31536000, immutable"
-      : "public, max-age=60, must-revalidate",
+      ? "public, max-age=31536000, immutable, no-transform"
+      : "public, max-age=60, must-revalidate, no-transform",
     ...CORS_HEADERS
   });
   if (object.httpEtag) headers.set("ETag", object.httpEtag);
 
   return new Response(request.method === "HEAD" ? null : object.body, {
     status: 200,
-    headers
+    headers,
+    encodeBody: "manual"
   });
 }

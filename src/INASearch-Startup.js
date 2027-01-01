@@ -347,7 +347,14 @@
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     }
     if (globalThis.INASearchBrotli?.decode) {
-      const decoded = await globalThis.INASearchBrotli.decode(bytes, Math.max(bytes.byteLength * 24, 64 * 1024 * 1024));
+      const MAX_BROTLI_OUT = 64 * 1024 * 1024;
+      const outLimit = Math.min(Math.max(bytes.byteLength * 24, 16 * 1024 * 1024), MAX_BROTLI_OUT);
+      let decoded = await globalThis.INASearchBrotli.decode(bytes, outLimit);
+      let dIdx = 0;
+      while (dIdx < decoded.byteLength && (decoded[dIdx] === 0x20 || decoded[dIdx] === 0x0a || decoded[dIdx] === 0x0d || decoded[dIdx] === 0x09)) dIdx += 1;
+      if (decoded[dIdx] !== 0x7b && decoded[dIdx] !== 0x5b) {
+        decoded = await globalThis.INASearchBrotli.decode(decoded, MAX_BROTLI_OUT);
+      }
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decoded));
     }
     throw new Error(`Received raw Brotli bytes for ${url} without inline decompression.`);

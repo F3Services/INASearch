@@ -168,6 +168,9 @@ async function testPagesCorpusFunction() {
   assert.strictEqual(res.headers.get("Content-Type"), "application/json; charset=utf-8");
   assert.strictEqual(res.headers.get("Access-Control-Allow-Origin"), "*");
   assert(res.headers.get("Cache-Control").includes("immutable"));
+  assert(res.headers.get("Cache-Control").includes("no-transform"));
+  const corpusFnSource = fs.readFileSync(path.join(root, "functions", "corpus", "[[path]].js"), "utf8");
+  assert(corpusFnSource.includes('encodeBody: "manual"'), "Pages R2 Brotli handler must set encodeBody: 'manual' to prevent double Brotli encoding.");
 }
 
 function testTemplateUiContracts() {
